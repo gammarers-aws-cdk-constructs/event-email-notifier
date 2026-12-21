@@ -64,7 +64,7 @@ exports[`representative synthesized templates dead-letter queue and retry: dead-
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "db3353b69e4f4aeebd240df537ef4cfc7b40162e690a0f77fd815a6cedbbcab6.zip",
+          "S3Key": "7c88e3c9ef7ebca077b09585eb0bf5a45e167cc51d8ed92de8f3f5bce1bf4a5b.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -259,7 +259,7 @@ exports[`representative synthesized templates distinct subjects: distinct subjec
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "db3353b69e4f4aeebd240df537ef4cfc7b40162e690a0f77fd815a6cedbbcab6.zip",
+          "S3Key": "7c88e3c9ef7ebca077b09585eb0bf5a45e167cc51d8ed92de8f3f5bce1bf4a5b.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -461,7 +461,7 @@ exports[`representative synthesized templates event path subject: event path sub
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "db3353b69e4f4aeebd240df537ef4cfc7b40162e690a0f77fd815a6cedbbcab6.zip",
+          "S3Key": "7c88e3c9ef7ebca077b09585eb0bf5a45e167cc51d8ed92de8f3f5bce1bf4a5b.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -647,7 +647,7 @@ exports[`representative synthesized templates reused subject: reused subject 1`]
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "db3353b69e4f4aeebd240df537ef4cfc7b40162e690a0f77fd815a6cedbbcab6.zip",
+          "S3Key": "7c88e3c9ef7ebca077b09585eb0bf5a45e167cc51d8ed92de8f3f5bce1bf4a5b.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -849,7 +849,7 @@ exports[`representative synthesized templates static subject: static subject 1`]
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "db3353b69e4f4aeebd240df537ef4cfc7b40162e690a0f77fd815a6cedbbcab6.zip",
+          "S3Key": "7c88e3c9ef7ebca077b09585eb0bf5a45e167cc51d8ed92de8f3f5bce1bf4a5b.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
