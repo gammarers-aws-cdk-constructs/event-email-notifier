@@ -11,7 +11,11 @@ import { Topic, type ITopic } from 'aws-cdk-lib/aws-sns';
 import { Queue } from 'aws-cdk-lib/aws-sqs';
 import { Construct } from 'constructs';
 import { EventEmailNotifier } from '../src';
-import { PUBLISHER_TIMEOUT_SECONDS } from '../src/settings/consts';
+import {
+  PUBLISHER_TIMEOUT_SECONDS,
+  SNS_FIFO_ID_MAX_LENGTH,
+  SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH,
+} from '../src/settings/consts';
 
 const REMOVED_SUBJECT_ENV = 'SUBJECT';
 const REMOVED_TOPIC_ARN_ENV = 'TOPIC_ARN';
@@ -276,6 +280,397 @@ describe('EventEmailNotifier', () => {
     expect(payload).toContain('$.detail.pipeline');
     expect(payload).toContain('<subject_detail-state>');
     expect(payload).toContain('<subject_detail-pipeline>');
+  });
+
+  test('embeds a json message structure in the target input', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromObject({
+        default: 'Check the pipeline',
+        email: 'Open the failed pipeline in the console',
+      }),
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('messageStructure');
+    expect(payload).toContain('json');
+    expect(payload).toContain('Check the pipeline');
+    expect(payload).toContain('Open the failed pipeline in the console');
+  });
+
+  test('accepts a static json text body with default', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromText('{"default":"Check the pipeline"}'),
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('Check the pipeline');
+  });
+
+  test('leaves an event-derived json message for the Lambda to check', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromEventPath('$.detail.body'),
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('$.detail.body');
+  });
+
+  test('rejects json message structure without a message', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageStructure: 'json',
+      });
+    }).toThrow(/message is required/);
+  });
+
+  test('rejects a message structure other than json', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        message: RuleTargetInput.fromText('{"default":"Check the pipeline"}'),
+        // EventEmailNotifierProps.messageStructure accepts only json.
+        // raw is outside that type and is passed to lock the runtime rejection.
+        messageStructure: 'raw' as 'json',
+      });
+    }).toThrow(/messageStructure must be json/);
+  });
+
+  test.each([
+    ['plain text', 'Check the pipeline'],
+    ['JSON without default', '{"email":"Mail body"}'],
+    ['a JSON string', '"Check the pipeline"'],
+  ])('rejects a static json message that is %s', (_label, message) => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromText(message),
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/JSON object with default/);
+  });
+
+  test('rejects a static json object message without default', () => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromObject({
+        email: 'Mail body',
+      }),
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/JSON object with default/);
+  });
+
+  test('embeds FIFO ids in the target input', () => {
+    const { stack, rule } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', {
+      fifo: true,
+      contentBasedDeduplication: true,
+    });
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageGroupId: 'pipeline-alerts',
+      messageDeduplicationId: 'pipeline-1',
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('pipeline-alerts');
+    expect(payload).toContain('pipeline-1');
+  });
+
+  test('reads a FIFO id from the event', () => {
+    const { stack, rule } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageGroupId: EventField.fromPath('$.detail.pipeline'),
+      messageDeduplicationId: RuleTargetInput.fromEventPath('$.id'),
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('$.detail.pipeline');
+    expect(payload).toContain('$.id');
+  });
+
+  test('rejects a FIFO topic without messageGroupId', () => {
+    const { stack } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+      });
+    }).toThrow(/messageGroupId is required/);
+  });
+
+  test('rejects FIFO ids on a standard topic', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId: 'pipeline-alerts',
+      });
+    }).toThrow(/only valid for a FIFO topic/);
+  });
+
+  test('allows FIFO ids when topic.fifo is unknown', () => {
+    const { stack, topic, rule } = createStackWithRule();
+    // ITopic.fifo is typed as boolean.
+    // undefined is outside that type and is assigned to lock the synth path that leaves FIFO id checks to runtime.
+    (topic as unknown as { fifo: boolean | undefined }).fifo = undefined;
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageGroupId: 'pipeline-alerts',
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('pipeline-alerts');
+  });
+
+  test.each([
+    ['an empty id', ''],
+    ['an id that is too long', 'a'.repeat(SNS_FIFO_ID_MAX_LENGTH + 1)],
+  ])('rejects %s', (_label, messageGroupId) => {
+    const { stack } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId,
+      });
+    }).toThrow(/non-empty string/);
+  });
+
+  test('rejects an unresolved FIFO id that is not an event path', () => {
+    const { stack } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId: Lazy.string({ produce: () => 'later' }),
+      });
+    }).toThrow(/event path/);
+  });
+
+  test('rejects a FIFO id that is not a string, an event path, or an event input', () => {
+    const { stack, rule } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      // EventEmailNotifierProps.messageGroupId accepts only string | RuleTargetInput.
+      // A boolean is outside that type and is passed to lock the runtime rejection.
+      messageGroupId: true as unknown as string,
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/string, an event path, or an event input/);
+  });
+
+  test('embeds static message attributes in the target input', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      message: RuleTargetInput.fromText('Check the pipeline'),
+      messageAttributes: [
+        { name: 'eventType', value: 'failed' },
+        { name: 'attempt', value: 2, dataType: 'Number' },
+      ],
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('eventType');
+    expect(payload).toContain('failed');
+    expect(payload).toContain('attempt');
+    expect(payload).toContain('Number');
+  });
+
+  test('reads a message attribute value from the event', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [
+        { name: 'eventType', value: EventField.fromPath('$.detail-type') },
+      ],
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('$.detail-type');
+    expect(payload).toContain('eventType');
+  });
+
+  test('reads a message attribute value from RuleTargetInput', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [
+        {
+          name: 'pipeline',
+          value: RuleTargetInput.fromEventPath('$.detail.pipeline'),
+        },
+      ],
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('$.detail.pipeline');
+  });
+
+  test('omits message attributes when the list is empty', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [],
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).not.toContain('messageAttributes');
+  });
+
+  test.each([
+    ['an empty name', ''],
+    ['a reserved name', 'AWS.reserved'],
+    ['a name with a space', 'event type'],
+    ['a name that is too long', 'a'.repeat(SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH + 1)],
+  ])('rejects %s', (_label, name) => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageAttributes: [{ name, value: 'failed' }],
+      });
+    }).toThrow(/valid SNS attribute name/);
+  });
+
+  test('rejects a repeated message attribute name', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageAttributes: [
+          { name: 'eventType', value: 'failed' },
+          { name: 'eventType', value: 'started' },
+        ],
+      });
+    }).toThrow(/unique/);
+  });
+
+  test('accepts a Number attribute with a numeric string', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [
+        { name: 'attempt', value: '2', dataType: 'Number' },
+      ],
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('attempt');
+  });
+
+  test.each([
+    ['non-numeric text', 'two'],
+    ['an empty string', ''],
+    ['padded text', ' 2'],
+  ])('rejects a Number attribute whose static value is %s', (_label, value) => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageAttributes: [
+          { name: 'attempt', value, dataType: 'Number' },
+        ],
+      });
+    }).toThrow(/finite number/);
+  });
+
+  test('rejects a non-finite message attribute number', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageAttributes: [
+          { name: 'attempt', value: Number.NaN },
+        ],
+      });
+    }).toThrow(/finite number/);
+  });
+
+  test('rejects an unresolved message attribute value that is not an event path', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageAttributes: [
+          { name: 'eventType', value: Lazy.string({ produce: () => 'later' }) },
+        ],
+      });
+    }).toThrow(/event path/);
+  });
+
+  test('rejects a message attribute data type outside String and Number', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageAttributes: [
+          {
+            name: 'payload',
+            value: 'abc',
+            // EventEmailNotifierMessageAttributeDataType accepts only String | Number.
+            // Binary is outside that type and is passed to lock the runtime rejection.
+            dataType: 'Binary' as 'String',
+          },
+        ],
+      });
+    }).toThrow(/String or Number/);
+  });
+
+  test('accepts a Number attribute whose event value is checked at runtime', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [
+        {
+          name: 'attempt',
+          value: EventField.fromPath('$.detail.attempt'),
+          dataType: 'Number',
+        },
+      ],
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('$.detail.attempt');
   });
 
   test('embeds message fields from the event', () => {
@@ -596,6 +991,52 @@ describe('EventEmailNotifier', () => {
     expect(targetPayloadText(Template.fromStack(stack))).toContain('not-json');
   });
 
+  test('rejects a message attribute value that is not text, a path, or an object template', () => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [
+        { name: 'eventType', value: new TargetInput({}) },
+      ],
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/text, an event path, or an object input/);
+  });
+
+  test('rejects a message attribute value that is not a string, a number, or an event input', () => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageAttributes: [
+        {
+          name: 'eventType',
+          // EventEmailNotifierMessageAttribute.value accepts only string | number | RuleTargetInput.
+          // A boolean is outside that type and is passed to lock the runtime rejection.
+          value: true as unknown as string,
+        },
+      ],
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/string, a number, or an event input/);
+  });
+
+  test('rejects subject and a message attribute that reuse a path key for different paths', () => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: new TopicPathInput(topic, '$.detail.state'),
+      messageAttributes: [
+        { name: 'pipeline', value: new TopicPathInput(topic, '$.detail.pipeline') },
+      ],
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(
+      /must not reuse an input path key/,
+    );
+  });
+
   test('rejects subject and message that reuse a path key for different paths', () => {
     const { topic, rule } = createStackWithRule();
 
@@ -771,6 +1212,60 @@ const snapshotCases: readonly SnapshotCase[] = [
     },
   },
   {
+    name: 'message attributes',
+    lambdaCount: 1,
+    arrange: ({ topic, rule }) => {
+      rule.addTarget(new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        message: RuleTargetInput.fromText('Check the pipeline'),
+        messageAttributes: [
+          { name: 'eventType', value: 'failed' },
+        ],
+      }));
+    },
+    assert: (template) => {
+      const payload = targetPayloadText(template);
+      expect(payload).toContain('eventType');
+      expect(payload).toContain('failed');
+    },
+  },
+  {
+    name: 'json message structure',
+    lambdaCount: 1,
+    arrange: ({ topic, rule }) => {
+      rule.addTarget(new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageStructure: 'json',
+        message: RuleTargetInput.fromObject({
+          default: 'Check the pipeline',
+          email: 'Open the failed pipeline in the console',
+        }),
+      }));
+    },
+    assert: (template) => {
+      const payload = targetPayloadText(template);
+      expect(payload).toContain('messageStructure');
+      expect(payload).toContain('Check the pipeline');
+    },
+  },
+  {
+    name: 'fifo topic',
+    lambdaCount: 1,
+    arrange: ({ stack, rule }) => {
+      const topic = new Topic(stack, 'FifoTopic', {
+        fifo: true,
+        contentBasedDeduplication: true,
+      });
+      rule.addTarget(new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId: 'pipeline-alerts',
+      }));
+    },
+    assert: (template) => {
+      expect(targetPayloadText(template)).toContain('pipeline-alerts');
+    },
+  },
+  {
     name: 'reused subject',
     lambdaCount: 1,
     arrange: ({ topic, rule }) => {
@@ -801,5 +1296,187 @@ describe('representative synthesized templates', () => {
     expectPublisherWiring(template, lambdaCount);
     assert(template);
     expect(template.toJSON()).toMatchSnapshot(name);
+  });
+});
+
+const PUBLISHER_TIMEOUT_MS = PUBLISHER_TIMEOUT_SECONDS * 1000;
+const DURATION_P95_THRESHOLD_MS = Math.round(PUBLISHER_TIMEOUT_MS * 0.8);
+const DURATION_P99_THRESHOLD_MS = Math.round(PUBLISHER_TIMEOUT_MS * 0.9);
+
+describe('failure detection', () => {
+  test('creates no alarms when detection is omitted', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates no alarms when detection is disabled', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      failureDetection: { enabled: false },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates Errors and Throttles alarms without an action', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      failureDetection: { enabled: true },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 1);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Errors',
+      AlarmActions: Match.absent(),
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Throttles',
+      AlarmActions: Match.absent(),
+    });
+  });
+
+  test('notifies the given topic from failure alarms', () => {
+    const { stack, topic, rule } = createStackWithRule();
+    const alarmTopic = new Topic(stack, 'AlarmTopic');
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      failureDetection: {
+        enabled: true,
+        alarmTopic,
+      },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 2);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Errors',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Throttles',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+  });
+
+  test('creates failure alarms once when two notifiers enable detection', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'First subject',
+      failureDetection: { enabled: true },
+    }));
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Second subject',
+      failureDetection: { enabled: true },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 2);
+  });
+});
+
+describe('saturation detection', () => {
+  test('creates no alarms when detection is omitted', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates no alarms when detection is disabled', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      saturationDetection: { enabled: false },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates p95 and p99 Duration alarms without an action', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      saturationDetection: { enabled: true },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 1);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p95',
+      Threshold: DURATION_P95_THRESHOLD_MS,
+      AlarmActions: Match.absent(),
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p99',
+      Threshold: DURATION_P99_THRESHOLD_MS,
+      AlarmActions: Match.absent(),
+    });
+  });
+
+  test('notifies the given topic from saturation alarms', () => {
+    const { stack, topic, rule } = createStackWithRule();
+    const alarmTopic = new Topic(stack, 'AlarmTopic');
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      saturationDetection: {
+        enabled: true,
+        alarmTopic,
+      },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 2);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p95',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p99',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+  });
+
+  test('creates saturation alarms once when two notifiers enable detection', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'First subject',
+      saturationDetection: { enabled: true },
+    }));
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Second subject',
+      saturationDetection: { enabled: true },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 2);
   });
 });

@@ -3,9 +3,19 @@ import { mockClient } from 'aws-sdk-client-mock';
 import 'aws-sdk-client-mock-jest';
 import { handler, toSnsMessage } from '../src/funcs/sns-publish.singleton-lambda';
 import {
+  PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
+  PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_GROUP_ID_FIELD,
+  PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+  SNS_MESSAGE_STRUCTURE_JSON,
   SNS_SUBJECT_MAX_LENGTH,
 } from '../src/settings/consts';
 
@@ -57,6 +67,153 @@ describe('handler', () => {
       Subject: 'Pipeline failed',
       Message: expected,
     });
+  });
+
+  test('publishes message attributes', async () => {
+    await handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'eventType',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 'failed',
+        },
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'attempt',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 2,
+        },
+      ],
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: 'body',
+      MessageAttributes: {
+        eventType: {
+          DataType: 'String',
+          StringValue: 'failed',
+        },
+        attempt: {
+          DataType: 'Number',
+          StringValue: '2',
+        },
+      },
+    });
+  });
+
+  test('omits MessageAttributes when the payload has an empty array', async () => {
+    await handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [],
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: 'body',
+    });
+    expect(snsMock.commandCalls(PublishCommand)[0].args[0].input.MessageAttributes).toBeUndefined();
+  });
+
+  test('fails when message attributes are invalid', async () => {
+    await expect(handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: { eventType: 'failed' },
+    })).rejects.toThrow(/messageAttributes/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
+  });
+
+  test('publishes a json message structure', async () => {
+    const message = {
+      default: 'Check the pipeline',
+      email: 'Open the failed pipeline in the console',
+    };
+
+    await handler({
+      ...publishEvent('Pipeline failed', message),
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: JSON.stringify(message),
+      MessageStructure: SNS_MESSAGE_STRUCTURE_JSON,
+    });
+  });
+
+  test('publishes json structure together with message attributes', async () => {
+    await handler({
+      ...publishEvent('Pipeline failed', '{"default":"Check the pipeline"}'),
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'eventType',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 'failed',
+        },
+      ],
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: '{"default":"Check the pipeline"}',
+      MessageStructure: SNS_MESSAGE_STRUCTURE_JSON,
+      MessageAttributes: {
+        eventType: {
+          DataType: 'String',
+          StringValue: 'failed',
+        },
+      },
+    });
+  });
+
+  test('fails when a json message structure body has no default key', async () => {
+    await expect(handler({
+      ...publishEvent('Pipeline failed', '{"email":"Mail body"}'),
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+    })).rejects.toThrow(/JSON object with default/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
+  });
+
+  test('publishes FIFO ids', async () => {
+    const fifoArn = `${topicArn}.fifo`;
+
+    await handler({
+      [PUBLISH_TOPIC_ARN_FIELD]: fifoArn,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+      [PUBLISH_MESSAGE_GROUP_ID_FIELD]: 'pipeline-alerts',
+      [PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD]: 'pipeline-1',
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: fifoArn,
+      Subject: 'Pipeline failed',
+      Message: 'body',
+      MessageGroupId: 'pipeline-alerts',
+      MessageDeduplicationId: 'pipeline-1',
+    });
+  });
+
+  test('fails when a FIFO topic has no messageGroupId', async () => {
+    await expect(handler({
+      [PUBLISH_TOPIC_ARN_FIELD]: `${topicArn}.fifo`,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+    })).rejects.toThrow(/expected messageGroupId/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
+  });
+
+  test('fails when a standard topic has a FIFO id', async () => {
+    await expect(handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_GROUP_ID_FIELD]: 'pipeline-alerts',
+    })).rejects.toThrow(/expected no messageGroupId/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
   });
 
   test('publishes a sanitized subject', async () => {
