@@ -64,7 +64,7 @@ exports[`representative synthesized templates dead-letter queue and retry: dead-
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "bb6e12b602adf1e1f096f2ca54ead37db02dd87c5bd31301d781894a2e57672c.zip",
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -259,7 +259,7 @@ exports[`representative synthesized templates distinct subjects: distinct subjec
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "bb6e12b602adf1e1f096f2ca54ead37db02dd87c5bd31301d781894a2e57672c.zip",
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -461,7 +461,7 @@ exports[`representative synthesized templates event path subject: event path sub
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "bb6e12b602adf1e1f096f2ca54ead37db02dd87c5bd31301d781894a2e57672c.zip",
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -627,6 +627,187 @@ exports[`representative synthesized templates event path subject: event path sub
 }
 `;
 
+exports[`representative synthesized templates json message structure: json message structure 1`] = `
+{
+  "Parameters": {
+    "BootstrapVersion": {
+      "Default": "/cdk-bootstrap/hnb659fds/version",
+      "Description": "Version of the CDK Bootstrap resources in this environment, automatically retrieved from SSM Parameter Store. [cdk:skip]",
+      "Type": "AWS::SSM::Parameter::Value<String>",
+    },
+  },
+  "Resources": {
+    "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93C379B283": {
+      "DependsOn": [
+        "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRoleDefaultPolicy939829F3",
+        "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRole28BEB54E",
+      ],
+      "Properties": {
+        "Code": {
+          "S3Bucket": {
+            "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
+          },
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
+        },
+        "Description": "Publish EventBridge events to SNS with a custom email subject",
+        "Environment": {
+          "Variables": {
+            "AWS_NODEJS_CONNECTION_REUSE_ENABLED": "1",
+          },
+        },
+        "Handler": "index.handler",
+        "Role": {
+          "Fn::GetAtt": [
+            "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRole28BEB54E",
+            "Arn",
+          ],
+        },
+        "Runtime": "nodejs24.x",
+        "Timeout": 120,
+      },
+      "Type": "AWS::Lambda::Function",
+    },
+    "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRole28BEB54E": {
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sts:AssumeRole",
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "lambda.amazonaws.com",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Join": [
+              "",
+              [
+                "arn:",
+                {
+                  "Ref": "AWS::Partition",
+                },
+                ":iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
+              ],
+            ],
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Role",
+    },
+    "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRoleDefaultPolicy939829F3": {
+      "Properties": {
+        "PolicyDocument": {
+          "Statement": [
+            {
+              "Action": "sns:Publish",
+              "Effect": "Allow",
+              "Resource": {
+                "Ref": "TopicBFC7AF6E",
+              },
+            },
+          ],
+          "Version": "2012-10-17",
+        },
+        "PolicyName": "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRoleDefaultPolicy939829F3",
+        "Roles": [
+          {
+            "Ref": "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93ServiceRole28BEB54E",
+          },
+        ],
+      },
+      "Type": "AWS::IAM::Policy",
+    },
+    "Rule4C995B7F": {
+      "Properties": {
+        "EventPattern": {
+          "source": [
+            "aws.codepipeline",
+          ],
+        },
+        "State": "ENABLED",
+        "Targets": [
+          {
+            "Arn": {
+              "Fn::GetAtt": [
+                "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93C379B283",
+                "Arn",
+              ],
+            },
+            "Id": "Target0",
+            "Input": {
+              "Fn::Join": [
+                "",
+                [
+                  "{"topicArn":"",
+                  {
+                    "Ref": "TopicBFC7AF6E",
+                  },
+                  "","subject":"Pipeline failed","message":{"default":"Check the pipeline","email":"Open the failed pipeline in the console"},"messageStructure":"json"}",
+                ],
+              ],
+            },
+          },
+        ],
+      },
+      "Type": "AWS::Events::Rule",
+    },
+    "RuleAllowEventRuleTestStackEventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93EADAB3D4303AF49B": {
+      "Properties": {
+        "Action": "lambda:InvokeFunction",
+        "FunctionName": {
+          "Fn::GetAtt": [
+            "EventEmailNotifierfa18fd0a2013a64b9af460b1675a3a93C379B283",
+            "Arn",
+          ],
+        },
+        "Principal": "events.amazonaws.com",
+        "SourceArn": {
+          "Fn::GetAtt": [
+            "Rule4C995B7F",
+            "Arn",
+          ],
+        },
+      },
+      "Type": "AWS::Lambda::Permission",
+    },
+    "TopicBFC7AF6E": {
+      "Type": "AWS::SNS::Topic",
+    },
+  },
+  "Rules": {
+    "CheckBootstrapVersion": {
+      "Assertions": [
+        {
+          "Assert": {
+            "Fn::Not": [
+              {
+                "Fn::Contains": [
+                  [
+                    "1",
+                    "2",
+                    "3",
+                    "4",
+                    "5",
+                  ],
+                  {
+                    "Ref": "BootstrapVersion",
+                  },
+                ],
+              },
+            ],
+          },
+          "AssertDescription": "CDK bootstrap stack version 6 required. Please run 'cdk bootstrap' with a recent version of the CDK CLI.",
+        },
+      ],
+    },
+  },
+}
+`;
+
 exports[`representative synthesized templates message attributes: message attributes 1`] = `
 {
   "Parameters": {
@@ -647,7 +828,7 @@ exports[`representative synthesized templates message attributes: message attrib
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "bb6e12b602adf1e1f096f2ca54ead37db02dd87c5bd31301d781894a2e57672c.zip",
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -828,7 +1009,7 @@ exports[`representative synthesized templates reused subject: reused subject 1`]
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "bb6e12b602adf1e1f096f2ca54ead37db02dd87c5bd31301d781894a2e57672c.zip",
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -1030,7 +1211,7 @@ exports[`representative synthesized templates static subject: static subject 1`]
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "bb6e12b602adf1e1f096f2ca54ead37db02dd87c5bd31301d781894a2e57672c.zip",
+          "S3Key": "52726542bec973486df516ac62d7113800b5a0ca05c432959b0a3024c5377dd5.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {

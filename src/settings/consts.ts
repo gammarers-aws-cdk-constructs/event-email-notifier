@@ -19,6 +19,25 @@ export const PUBLISH_MESSAGE_FIELD = 'message';
 export const PUBLISH_MESSAGE_ATTRIBUTES_FIELD = 'messageAttributes';
 
 /**
+ * JSON field carrying SNS MessageStructure in the publisher payload.
+ */
+export const PUBLISH_MESSAGE_STRUCTURE_FIELD = 'messageStructure';
+
+/**
+ * SNS Publish MessageStructure value that selects a protocol-specific JSON body.
+ *
+ * @see https://docs.aws.amazon.com/sns/latest/api/API_Publish.html
+ */
+export const SNS_MESSAGE_STRUCTURE_JSON = 'json';
+
+/**
+ * Required key in an SNS JSON message body.
+ *
+ * @see https://docs.aws.amazon.com/sns/latest/api/API_Publish.html
+ */
+export const SNS_MESSAGE_STRUCTURE_DEFAULT_KEY = 'default';
+
+/**
  * JSON field carrying one message attribute name in the publisher payload.
  */
 export const PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD = 'name';

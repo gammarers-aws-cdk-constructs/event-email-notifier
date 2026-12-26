@@ -1,3 +1,4 @@
+import { parsePublishMessageStructure } from './sns-json-message';
 import {
   parsePublishMessageAttributes,
   type PublishMessageAttribute,
@@ -5,8 +6,10 @@ import {
 import {
   PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
+  SNS_MESSAGE_STRUCTURE_JSON,
 } from '../../settings/consts';
 
 /**
@@ -21,6 +24,8 @@ export interface PublishRequest {
   readonly message: unknown;
   /** Optional SNS message attributes for subscription filters. */
   readonly messageAttributes?: readonly PublishMessageAttribute[];
+  /** Optional SNS MessageStructure. */
+  readonly messageStructure?: typeof SNS_MESSAGE_STRUCTURE_JSON;
 }
 
 const isRecord = (event: unknown): event is Record<string, unknown> => {
@@ -53,6 +58,7 @@ const shownValue = (value: unknown): string => {
  * @returns Topic, subject, message body, and optional message attributes
  * @throws Error when `topicArn` is missing, empty, or not a string, `subject` is not a string, or `message` is missing
  * @throws Error when `messageAttributes` is present and is not an array of valid attributes
+ * @throws Error when `messageStructure` is present and is not `json`
  */
 export const parsePublishRequest = (event: unknown): PublishRequest => {
   if (!isRecord(event)) {
@@ -65,6 +71,7 @@ export const parsePublishRequest = (event: unknown): PublishRequest => {
   const subject = event[PUBLISH_SUBJECT_FIELD];
   const message = event[PUBLISH_MESSAGE_FIELD];
   const messageAttributes = parsePublishMessageAttributes(event[PUBLISH_MESSAGE_ATTRIBUTES_FIELD]);
+  const messageStructure = parsePublishMessageStructure(event[PUBLISH_MESSAGE_STRUCTURE_FIELD]);
 
   if (!Object.hasOwn(event, PUBLISH_MESSAGE_FIELD) || message === undefined) {
     throw new Error('message is undefined, expected a value');
@@ -78,18 +85,11 @@ export const parsePublishRequest = (event: unknown): PublishRequest => {
     throw new Error(`subject is ${shownValue(subject)}, expected a string`);
   }
 
-  if (messageAttributes === undefined) {
-    return {
-      topicArn,
-      subject,
-      message,
-    };
-  }
-
   return {
     topicArn,
     subject,
     message,
-    messageAttributes,
+    ...(messageAttributes === undefined ? {} : { messageAttributes }),
+    ...(messageStructure === undefined ? {} : { messageStructure }),
   };
 };

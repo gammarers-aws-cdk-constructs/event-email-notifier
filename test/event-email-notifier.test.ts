@@ -281,6 +281,104 @@ describe('EventEmailNotifier', () => {
     expect(payload).toContain('<subject_detail-pipeline>');
   });
 
+  test('embeds a json message structure in the target input', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromObject({
+        default: 'Check the pipeline',
+        email: 'Open the failed pipeline in the console',
+      }),
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('messageStructure');
+    expect(payload).toContain('json');
+    expect(payload).toContain('Check the pipeline');
+    expect(payload).toContain('Open the failed pipeline in the console');
+  });
+
+  test('accepts a static json text body with default', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromText('{"default":"Check the pipeline"}'),
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('Check the pipeline');
+  });
+
+  test('leaves an event-derived json message for the Lambda to check', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromEventPath('$.detail.body'),
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('$.detail.body');
+  });
+
+  test('rejects json message structure without a message', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageStructure: 'json',
+      });
+    }).toThrow(/message is required/);
+  });
+
+  test('rejects a message structure other than json', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        message: RuleTargetInput.fromText('{"default":"Check the pipeline"}'),
+        // EventEmailNotifierProps.messageStructure accepts only json.
+        // raw is outside that type and is passed to lock the runtime rejection.
+        messageStructure: 'raw' as 'json',
+      });
+    }).toThrow(/messageStructure must be json/);
+  });
+
+  test.each([
+    ['plain text', 'Check the pipeline'],
+    ['JSON without default', '{"email":"Mail body"}'],
+    ['a JSON string', '"Check the pipeline"'],
+  ])('rejects a static json message that is %s', (_label, message) => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromText(message),
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/JSON object with default/);
+  });
+
+  test('rejects a static json object message without default', () => {
+    const { topic, rule } = createStackWithRule();
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageStructure: 'json',
+      message: RuleTargetInput.fromObject({
+        email: 'Mail body',
+      }),
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/JSON object with default/);
+  });
+
   test('embeds static message attributes in the target input', () => {
     const { stack, topic, rule } = createStackWithRule();
 
@@ -1018,6 +1116,25 @@ const snapshotCases: readonly SnapshotCase[] = [
       const payload = targetPayloadText(template);
       expect(payload).toContain('eventType');
       expect(payload).toContain('failed');
+    },
+  },
+  {
+    name: 'json message structure',
+    lambdaCount: 1,
+    arrange: ({ topic, rule }) => {
+      rule.addTarget(new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageStructure: 'json',
+        message: RuleTargetInput.fromObject({
+          default: 'Check the pipeline',
+          email: 'Open the failed pipeline in the console',
+        }),
+      }));
+    },
+    assert: (template) => {
+      const payload = targetPayloadText(template);
+      expect(payload).toContain('messageStructure');
+      expect(payload).toContain('Check the pipeline');
     },
   },
   {

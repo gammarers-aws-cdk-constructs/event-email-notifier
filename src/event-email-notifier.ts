@@ -20,6 +20,7 @@ import {
   PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
   PUBLISHER_TIMEOUT_SECONDS,
@@ -28,6 +29,8 @@ import {
   SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH,
   SNS_MESSAGE_ATTRIBUTE_RESERVED_PREFIX_AMAZON,
   SNS_MESSAGE_ATTRIBUTE_RESERVED_PREFIX_AWS,
+  SNS_MESSAGE_STRUCTURE_DEFAULT_KEY,
+  SNS_MESSAGE_STRUCTURE_JSON,
   SNS_SUBJECT_MAX_LENGTH,
 } from './settings/consts';
 
@@ -118,6 +121,17 @@ export interface EventEmailNotifierProps {
   readonly messageAttributes?: readonly EventEmailNotifierMessageAttribute[];
 
   /**
+   * SNS `MessageStructure` used when publishing.
+   *
+   * Set to `json` to send a protocol-specific body. `message` must then be a
+   * JSON object with a string `default` key. Other keys such as `email` can
+   * carry a different body for that protocol.
+   *
+   * @default - SNS uses the same body for every protocol
+   */
+  readonly messageStructure?: typeof SNS_MESSAGE_STRUCTURE_JSON;
+
+  /**
    * SQS queue used as the EventBridge target dead-letter queue.
    *
    * The queue must be in the same region as the rule. In the same account,
@@ -165,9 +179,9 @@ export const sanitizeSnsSubject = (subject: string): string => {
  * Lambda so Publish can set Subject.
  *
  * The Lambda event is `{ topicArn, subject, message }` built with an input
- * transformer. Optional `messageAttributes` are included when set. Static
- * subjects are checked at synthesis. Subjects taken from the event are
- * checked on each invocation.
+ * transformer. Optional `messageAttributes` and `messageStructure` are
+ * included when set. Static subjects are checked at synthesis. Subjects
+ * taken from the event are checked on each invocation.
  *
  * CDK keeps one publisher Lambda per stack for this publisher's uuid.
  * Every target in that stack invokes it, and the target input carries
@@ -188,22 +202,24 @@ export class EventEmailNotifier implements IRuleTarget {
 
   /**
    * @param topic - SNS topic used for email delivery
-   * @param props - Subject, message, message attributes, and EventBridge retry / DLQ options
+   * @param props - Subject, message, message attributes, message structure, and EventBridge retry / DLQ options
    * @throws Error when a string subject is empty after sanitization, or is an unresolved token that is not an event path
    * @throws Error when a message attribute name, data type, or static value is invalid
+   * @throws Error when `messageStructure` is set and is not `json`, or when `json` is set without `message`
    */
   constructor(topic: ITopic, props: EventEmailNotifierProps) {
     this.topic = topic;
     this.props = props;
     ensureSubjectAtConstruction(props.subject);
     ensureMessageAttributes(props.messageAttributes);
+    ensureMessageStructure(props.messageStructure, props.message);
   }
 
   /**
    * Bind this notifier as an EventBridge rule target (Lambda → SNS Publish).
    *
    * The target input is an object with `topicArn`, `subject`, and `message`.
-   * `messageAttributes` is included when the construct was given attributes.
+   * `messageAttributes` and `messageStructure` are included when those props are set.
    * The publisher Lambda is a CDK singleton function, shared per stack by a
    * fixed uuid. Each bind declares it under the rule, named after the target
    * `id`; that declaration does not add a resource.
@@ -214,6 +230,7 @@ export class EventEmailNotifier implements IRuleTarget {
    * @throws Error when a static subject is empty after sanitization
    * @throws Error when the subject, message, or a message attribute value is not text, an event path, or an object input
    * @throws Error when two input fields reuse an input path key for different paths
+   * @throws Error when `messageStructure` is `json` and a static `message` is not a JSON object with `default`
    * @throws Error when `deadLetterQueue` is in a different region from the rule
    */
   public bind(rule: IRuleRef, id?: string): RuleTargetConfig {
@@ -234,6 +251,7 @@ export class EventEmailNotifier implements IRuleTarget {
         subject,
         this.props.message,
         this.props.messageAttributes,
+        this.props.messageStructure,
       ),
       targetResource: handler,
     };
@@ -253,18 +271,21 @@ class PublisherEventInput extends RuleTargetInput {
   private readonly subject: RuleTargetInput;
   private readonly message: RuleTargetInput | undefined;
   private readonly messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined;
+  private readonly messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined;
 
   constructor(
     topic: ITopic,
     subject: RuleTargetInput,
     message: RuleTargetInput | undefined,
     messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
+    messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined,
   ) {
     super();
     this.topic = topic;
     this.subject = subject;
     this.message = message;
     this.messageAttributes = messageAttributes;
+    this.messageStructure = messageStructure;
   }
 
   public bind(rule: IRuleRef): RuleTargetInputProperties {
@@ -274,9 +295,84 @@ class PublisherEventInput extends RuleTargetInput {
       this.subject,
       this.message,
       this.messageAttributes,
+      this.messageStructure,
     );
   }
 }
+
+/**
+ * Reject a message structure that SNS cannot publish, and json without a message.
+ */
+const ensureMessageStructure = (
+  messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined,
+  message: RuleTargetInput | undefined,
+): void => {
+  if (messageStructure === undefined) {
+    return;
+  }
+
+  if (messageStructure !== SNS_MESSAGE_STRUCTURE_JSON) {
+    throw new Error('messageStructure must be json');
+  }
+
+  if (message === undefined) {
+    throw new Error('message is required when messageStructure is json');
+  }
+};
+
+/**
+ * Reject a static json message that is not an object with a string default key.
+ */
+const ensureStaticJsonMessage = (
+  messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined,
+  fragment: InputFragment,
+): void => {
+  if (messageStructure !== SNS_MESSAGE_STRUCTURE_JSON) {
+    return;
+  }
+
+  if (fragmentNeedsTemplate(fragment) || Token.isUnresolved(fragment.json)) {
+    return;
+  }
+
+  const parsed = parseJsonValue(fragment.json);
+  if (typeof parsed === 'string') {
+    ensureJsonMessageBody(parsed);
+    return;
+  }
+
+  ensureJsonMessageObject(parsed, fragment.json);
+};
+
+/**
+ * Reject a JSON text body that SNS cannot publish with MessageStructure json.
+ */
+const ensureJsonMessageBody = (message: string): void => {
+  const parsed = parseJsonValue(message);
+  if (parsed === undefined) {
+    throw new Error('message must be a JSON object with default when messageStructure is json');
+  }
+
+  ensureJsonMessageObject(parsed, message);
+};
+
+/**
+ * Reject a parsed value that is not an object with a string default key.
+ */
+const ensureJsonMessageObject = (value: unknown, shown: string): void => {
+  if (!isJsonMessageObject(value) || typeof value[SNS_MESSAGE_STRUCTURE_DEFAULT_KEY] !== 'string') {
+    throw new Error(
+      `message is ${shown}, expected a JSON object with default when messageStructure is json`,
+    );
+  }
+};
+
+/**
+ * True when the value is a JSON object rather than an array or null.
+ */
+const isJsonMessageObject = (value: unknown): value is Record<string, unknown> => {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+};
 
 /**
  * Reject string subjects that cannot be checked at construction.
@@ -539,6 +635,7 @@ const bindPublisherInput = (
   subject: RuleTargetInput,
   message: RuleTargetInput | undefined,
   messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
+  messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined,
 ): RuleTargetInputProperties => {
   const stack = resolutionStack(rule, topic);
   const subjectFragment = sanitizeConstantSubjectFragment(
@@ -547,6 +644,7 @@ const bindPublisherInput = (
   const messageFragment = message === undefined
     ? { json: EVENT_JSON_VARIABLE, paths: {} }
     : bindInputFragment(rule, stack, message, PUBLISH_MESSAGE_FIELD);
+  ensureStaticJsonMessage(messageStructure, messageFragment);
   const attributesFragment = bindMessageAttributesFragment(rule, stack, messageAttributes);
   const topicJson = stack.toJsonString(topic.topicArn);
   const fields = [
@@ -556,6 +654,10 @@ const bindPublisherInput = (
   ];
   if (attributesFragment !== undefined) {
     fields.push(`"${PUBLISH_MESSAGE_ATTRIBUTES_FIELD}":${attributesFragment.json}`);
+  }
+
+  if (messageStructure === SNS_MESSAGE_STRUCTURE_JSON) {
+    fields.push(`"${PUBLISH_MESSAGE_STRUCTURE_FIELD}":${JSON.stringify(messageStructure)}`);
   }
 
   const envelope = `{${fields.join(',')}}`;

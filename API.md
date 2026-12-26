@@ -89,6 +89,7 @@ const eventEmailNotifierProps: EventEmailNotifierProps = { ... }
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.maxEventAge">maxEventAge</a></code> | <code>aws-cdk-lib.Duration</code> | Maximum age of an event for EventBridge retries to this target. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.message">message</a></code> | <code>aws-cdk-lib.aws_events.RuleTargetInput</code> | Message body published to SNS. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageAttributes">messageAttributes</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute">EventEmailNotifierMessageAttribute</a>[]</code> | SNS message attributes published with the message. |
+| <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageStructure">messageStructure</a></code> | <code>string</code> | SNS `MessageStructure` used when publishing. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.retryAttempts">retryAttempts</a></code> | <code>number</code> | Maximum number of EventBridge retry attempts for this target. |
 
 ---
@@ -177,6 +178,23 @@ string, a number, or a `RuleTargetInput` taken from the event.
 
 ---
 
+##### `messageStructure`<sup>Optional</sup> <a name="messageStructure" id="event-email-notifier.EventEmailNotifierProps.property.messageStructure"></a>
+
+```typescript
+public readonly messageStructure: string;
+```
+
+- *Type:* string
+- *Default:* SNS uses the same body for every protocol
+
+SNS `MessageStructure` used when publishing.
+
+Set to `json` to send a protocol-specific body. `message` must then be a
+JSON object with a string `default` key. Other keys such as `email` can
+carry a different body for that protocol.
+
+---
+
 ##### `retryAttempts`<sup>Optional</sup> <a name="retryAttempts" id="event-email-notifier.EventEmailNotifierProps.property.retryAttempts"></a>
 
 ```typescript
@@ -203,9 +221,9 @@ target (it stays "AWS Notification Message"). This target routes through
 Lambda so Publish can set Subject.
 
 The Lambda event is `{ topicArn, subject, message }` built with an input
-transformer. Optional `messageAttributes` are included when set. Static
-subjects are checked at synthesis. Subjects taken from the event are
-checked on each invocation.
+transformer. Optional `messageAttributes` and `messageStructure` are
+included when set. Static subjects are checked at synthesis. Subjects
+taken from the event are checked on each invocation.
 
 CDK keeps one publisher Lambda per stack for this publisher's uuid.
 Every target in that stack invokes it, and the target input carries
@@ -235,7 +253,7 @@ new EventEmailNotifier(topic: ITopic, props: EventEmailNotifierProps)
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.topic">topic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | - SNS topic used for email delivery. |
-| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, message attributes, and EventBridge retry / DLQ options. |
+| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, message attributes, message structure, and EventBridge retry / DLQ options. |
 
 ---
 
@@ -251,7 +269,7 @@ SNS topic used for email delivery.
 
 - *Type:* <a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a>
 
-Subject, message, message attributes, and EventBridge retry / DLQ options.
+Subject, message, message attributes, message structure, and EventBridge retry / DLQ options.
 
 ---
 
@@ -272,7 +290,7 @@ public bind(rule: IRuleRef, id?: string): RuleTargetConfig
 Bind this notifier as an EventBridge rule target (Lambda → SNS Publish).
 
 The target input is an object with `topicArn`, `subject`, and `message`.
-`messageAttributes` is included when the construct was given attributes.
+`messageAttributes` and `messageStructure` are included when those props are set.
 The publisher Lambda is a CDK singleton function, shared per stack by a
 fixed uuid. Each bind declares it under the rule, named after the target
 `id`; that declaration does not add a resource.

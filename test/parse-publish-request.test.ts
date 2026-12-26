@@ -5,9 +5,11 @@ import {
   PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
   SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+  SNS_MESSAGE_STRUCTURE_JSON,
 } from '../src/settings/consts';
 
 const topicArn = 'arn:aws:sns:us-east-1:123456789012:alerts';
@@ -51,6 +53,20 @@ describe('parsePublishRequest', () => {
     });
   });
 
+  test('reads message structure json', () => {
+    expect(parsePublishRequest({
+      [PUBLISH_TOPIC_ARN_FIELD]: topicArn,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: '{"default":"body"}',
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+    })).toEqual({
+      topicArn,
+      subject: 'Pipeline failed',
+      message: '{"default":"body"}',
+      messageStructure: SNS_MESSAGE_STRUCTURE_JSON,
+    });
+  });
+
   test('keeps a null message', () => {
     expect(parsePublishRequest({
       [PUBLISH_TOPIC_ARN_FIELD]: topicArn,
@@ -88,6 +104,15 @@ describe('parsePublishRequest', () => {
       [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
       [PUBLISH_MESSAGE_FIELD]: 'body',
     })).toThrow(/topicArn/);
+  });
+
+  test('rejects a message structure that is not json', () => {
+    expect(() => parsePublishRequest({
+      [PUBLISH_TOPIC_ARN_FIELD]: topicArn,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: '{"default":"body"}',
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: 'raw',
+    })).toThrow(/messageStructure/);
   });
 
   test('rejects a subject that is not a string', () => {

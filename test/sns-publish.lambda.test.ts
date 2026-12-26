@@ -8,10 +8,12 @@ import {
   PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
   SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
   SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+  SNS_MESSAGE_STRUCTURE_JSON,
   SNS_SUBJECT_MAX_LENGTH,
 } from '../src/settings/consts';
 
@@ -118,6 +120,60 @@ describe('handler', () => {
       ...publishEvent('Pipeline failed', 'body'),
       [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: { eventType: 'failed' },
     })).rejects.toThrow(/messageAttributes/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
+  });
+
+  test('publishes a json message structure', async () => {
+    const message = {
+      default: 'Check the pipeline',
+      email: 'Open the failed pipeline in the console',
+    };
+
+    await handler({
+      ...publishEvent('Pipeline failed', message),
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: JSON.stringify(message),
+      MessageStructure: SNS_MESSAGE_STRUCTURE_JSON,
+    });
+  });
+
+  test('publishes json structure together with message attributes', async () => {
+    await handler({
+      ...publishEvent('Pipeline failed', '{"default":"Check the pipeline"}'),
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'eventType',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 'failed',
+        },
+      ],
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: '{"default":"Check the pipeline"}',
+      MessageStructure: SNS_MESSAGE_STRUCTURE_JSON,
+      MessageAttributes: {
+        eventType: {
+          DataType: 'String',
+          StringValue: 'failed',
+        },
+      },
+    });
+  });
+
+  test('fails when a json message structure body has no default key', async () => {
+    await expect(handler({
+      ...publishEvent('Pipeline failed', '{"email":"Mail body"}'),
+      [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
+    })).rejects.toThrow(/JSON object with default/);
     expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
   });
 
