@@ -3,9 +3,15 @@ import { mockClient } from 'aws-sdk-client-mock';
 import 'aws-sdk-client-mock-jest';
 import { handler, toSnsMessage } from '../src/funcs/sns-publish.singleton-lambda';
 import {
+  PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
   PUBLISH_MESSAGE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
   SNS_SUBJECT_MAX_LENGTH,
 } from '../src/settings/consts';
 
@@ -57,6 +63,62 @@ describe('handler', () => {
       Subject: 'Pipeline failed',
       Message: expected,
     });
+  });
+
+  test('publishes message attributes', async () => {
+    await handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'eventType',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 'failed',
+        },
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'attempt',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 2,
+        },
+      ],
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: 'body',
+      MessageAttributes: {
+        eventType: {
+          DataType: 'String',
+          StringValue: 'failed',
+        },
+        attempt: {
+          DataType: 'Number',
+          StringValue: '2',
+        },
+      },
+    });
+  });
+
+  test('omits MessageAttributes when the payload has an empty array', async () => {
+    await handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [],
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: topicArn,
+      Subject: 'Pipeline failed',
+      Message: 'body',
+    });
+    expect(snsMock.commandCalls(PublishCommand)[0].args[0].input.MessageAttributes).toBeUndefined();
+  });
+
+  test('fails when message attributes are invalid', async () => {
+    await expect(handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: { eventType: 'failed' },
+    })).rejects.toThrow(/messageAttributes/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
   });
 
   test('publishes a sanitized subject', async () => {

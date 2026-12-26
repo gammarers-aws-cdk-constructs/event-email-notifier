@@ -15,10 +15,19 @@ import type { IQueue } from 'aws-cdk-lib/aws-sqs';
 import { Construct, type Node } from 'constructs';
 import { SnsPublishFunction } from './funcs/sns-publish-function';
 import {
+  PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
   PUBLISH_MESSAGE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
   PUBLISHER_TIMEOUT_SECONDS,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+  SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH,
+  SNS_MESSAGE_ATTRIBUTE_RESERVED_PREFIX_AMAZON,
+  SNS_MESSAGE_ATTRIBUTE_RESERVED_PREFIX_AWS,
   SNS_SUBJECT_MAX_LENGTH,
 } from './settings/consts';
 
@@ -32,6 +41,42 @@ const EVENT_JSON_VARIABLE = '<aws.events.event.json>';
 
 /** Control characters forbidden in SNS Subject (line breaks and other Cc). */
 const CONTROL_CHARACTER_PATTERN = /[\u0000-\u001F\u007F-\u009F]/g;
+
+/** Characters allowed in an SNS message attribute name. */
+const MESSAGE_ATTRIBUTE_NAME_PATTERN = /^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*$/;
+
+/**
+ * SNS message attribute data type accepted by {@link EventEmailNotifier}.
+ */
+export type EventEmailNotifierMessageAttributeDataType =
+  | typeof SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING
+  | typeof SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER;
+
+/**
+ * One SNS message attribute used for subscription filtering.
+ */
+export interface EventEmailNotifierMessageAttribute {
+  /**
+   * Attribute name. Must follow SNS message attribute name rules.
+   */
+  readonly name: string;
+
+  /**
+   * Attribute value.
+   *
+   * A string or number is embedded in the target input. An event path such as
+   * `events.EventField.fromPath('$.detail-type')` or a `RuleTargetInput` is
+   * resolved by the EventBridge input transformer on each event.
+   */
+  readonly value: string | number | RuleTargetInput;
+
+  /**
+   * SNS data type.
+   *
+   * @default String
+   */
+  readonly dataType?: EventEmailNotifierMessageAttributeDataType;
+}
 
 /**
  * Properties for {@link EventEmailNotifier}.
@@ -61,6 +106,16 @@ export interface EventEmailNotifierProps {
    * @default the entire EventBridge event
    */
   readonly message?: RuleTargetInput;
+
+  /**
+   * SNS message attributes published with the message.
+   *
+   * Subscription filter policies can match these attributes. Each value is a
+   * string, a number, or a `RuleTargetInput` taken from the event.
+   *
+   * @default - no message attributes
+   */
+  readonly messageAttributes?: readonly EventEmailNotifierMessageAttribute[];
 
   /**
    * SQS queue used as the EventBridge target dead-letter queue.
@@ -110,8 +165,9 @@ export const sanitizeSnsSubject = (subject: string): string => {
  * Lambda so Publish can set Subject.
  *
  * The Lambda event is `{ topicArn, subject, message }` built with an input
- * transformer. Static subjects are checked at synthesis. Subjects taken from
- * the event are checked on each invocation.
+ * transformer. Optional `messageAttributes` are included when set. Static
+ * subjects are checked at synthesis. Subjects taken from the event are
+ * checked on each invocation.
  *
  * CDK keeps one publisher Lambda per stack for this publisher's uuid.
  * Every target in that stack invokes it, and the target input carries
@@ -132,19 +188,22 @@ export class EventEmailNotifier implements IRuleTarget {
 
   /**
    * @param topic - SNS topic used for email delivery
-   * @param props - Subject, message, and EventBridge retry / DLQ options
+   * @param props - Subject, message, message attributes, and EventBridge retry / DLQ options
    * @throws Error when a string subject is empty after sanitization, or is an unresolved token that is not an event path
+   * @throws Error when a message attribute name, data type, or static value is invalid
    */
   constructor(topic: ITopic, props: EventEmailNotifierProps) {
     this.topic = topic;
     this.props = props;
     ensureSubjectAtConstruction(props.subject);
+    ensureMessageAttributes(props.messageAttributes);
   }
 
   /**
    * Bind this notifier as an EventBridge rule target (Lambda → SNS Publish).
    *
    * The target input is an object with `topicArn`, `subject`, and `message`.
+   * `messageAttributes` is included when the construct was given attributes.
    * The publisher Lambda is a CDK singleton function, shared per stack by a
    * fixed uuid. Each bind declares it under the rule, named after the target
    * `id`; that declaration does not add a resource.
@@ -153,8 +212,8 @@ export class EventEmailNotifier implements IRuleTarget {
    * @param id - EventBridge target id from the rule, used to name the publisher declaration
    * @returns Rule target configuration including retry / DLQ settings
    * @throws Error when a static subject is empty after sanitization
-   * @throws Error when the subject or message is not text, an event path, or an object input
-   * @throws Error when the subject and message reuse an input path key for different paths
+   * @throws Error when the subject, message, or a message attribute value is not text, an event path, or an object input
+   * @throws Error when two input fields reuse an input path key for different paths
    * @throws Error when `deadLetterQueue` is in a different region from the rule
    */
   public bind(rule: IRuleRef, id?: string): RuleTargetConfig {
@@ -170,7 +229,12 @@ export class EventEmailNotifier implements IRuleTarget {
     return {
       ...bindRetryAndDlqConfig(this.props),
       arn: handler.functionArn,
-      input: new PublisherEventInput(this.topic, subject, this.props.message),
+      input: new PublisherEventInput(
+        this.topic,
+        subject,
+        this.props.message,
+        this.props.messageAttributes,
+      ),
       targetResource: handler,
     };
   }
@@ -188,20 +252,29 @@ class PublisherEventInput extends RuleTargetInput {
   private readonly topic: ITopic;
   private readonly subject: RuleTargetInput;
   private readonly message: RuleTargetInput | undefined;
+  private readonly messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined;
 
   constructor(
     topic: ITopic,
     subject: RuleTargetInput,
     message: RuleTargetInput | undefined,
+    messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
   ) {
     super();
     this.topic = topic;
     this.subject = subject;
     this.message = message;
+    this.messageAttributes = messageAttributes;
   }
 
   public bind(rule: IRuleRef): RuleTargetInputProperties {
-    return bindPublisherInput(rule, this.topic, this.subject, this.message);
+    return bindPublisherInput(
+      rule,
+      this.topic,
+      this.subject,
+      this.message,
+      this.messageAttributes,
+    );
   }
 }
 
@@ -218,6 +291,130 @@ const ensureSubjectAtConstruction = (subject: string | RuleTargetInput): void =>
   }
 
   ensureStaticSubject(subject);
+};
+
+/**
+ * Reject message attributes that cannot be published.
+ */
+const ensureMessageAttributes = (
+  attributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
+): void => {
+  if (attributes === undefined) {
+    return;
+  }
+
+  const seen = new Set<string>();
+  for (const attribute of attributes) {
+    ensureMessageAttributeName(attribute.name, seen);
+    ensureMessageAttributeDataType(attribute.dataType);
+    ensureStaticMessageAttributeValue(attribute);
+  }
+};
+
+/**
+ * Reject an empty, reserved, repeated, or malformed attribute name.
+ */
+const ensureMessageAttributeName = (name: string, seen: Set<string>): void => {
+  if (!isMessageAttributeName(name)) {
+    throw new Error('messageAttributes name must be a valid SNS attribute name');
+  }
+
+  if (seen.has(name)) {
+    throw new Error('messageAttributes name must be unique');
+  }
+
+  seen.add(name);
+};
+
+/**
+ * True when the name follows SNS message attribute rules.
+ */
+const isMessageAttributeName = (name: string): boolean => {
+  if (name.length === 0 || name.length > SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH) {
+    return false;
+  }
+
+  if (!MESSAGE_ATTRIBUTE_NAME_PATTERN.test(name)) {
+    return false;
+  }
+
+  const lowered = name.toLowerCase();
+  return !lowered.startsWith(SNS_MESSAGE_ATTRIBUTE_RESERVED_PREFIX_AWS)
+    && !lowered.startsWith(SNS_MESSAGE_ATTRIBUTE_RESERVED_PREFIX_AMAZON);
+};
+
+/**
+ * Reject a data type outside String and Number.
+ */
+const ensureMessageAttributeDataType = (
+  dataType: EventEmailNotifierMessageAttributeDataType | undefined,
+): void => {
+  if (dataType === undefined) {
+    return;
+  }
+
+  if (
+    dataType !== SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING
+    && dataType !== SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER
+  ) {
+    throw new Error('messageAttributes dataType must be String or Number');
+  }
+};
+
+/**
+ * Reject a static Number value that SNS cannot publish, and a non-finite number.
+ */
+const ensureStaticMessageAttributeValue = (
+  attribute: EventEmailNotifierMessageAttribute,
+): void => {
+  const value = attribute.value;
+  if (value instanceof RuleTargetInput) {
+    return;
+  }
+
+  if (typeof value === 'string' && eventFieldPath(value) !== undefined) {
+    return;
+  }
+
+  if (typeof value === 'string' && Token.isUnresolved(value)) {
+    throw new Error('messageAttributes value must be a string, a number, or an event path');
+  }
+
+  if (typeof value === 'number' && !Number.isFinite(value)) {
+    throw new Error('messageAttributes value must be a finite number');
+  }
+
+  if (resolvedMessageAttributeDataType(attribute) !== SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER) {
+    return;
+  }
+
+  if (!isMessageAttributeNumber(value)) {
+    throw new Error('messageAttributes value must be a finite number');
+  }
+};
+
+/**
+ * True when a Number attribute can be sent as SNS StringValue.
+ */
+const isMessageAttributeNumber = (value: string | number): boolean => {
+  if (typeof value === 'number') {
+    return Number.isFinite(value);
+  }
+
+  if (typeof value !== 'string' || value.length === 0 || value.trim() !== value) {
+    return false;
+  }
+
+  return Number.isFinite(Number(value));
+};
+
+/**
+ * Data type written into the publisher payload.
+ */
+const resolvedMessageAttributeDataType = (
+  attribute: EventEmailNotifierMessageAttribute,
+): EventEmailNotifierMessageAttributeDataType => {
+  return attribute.dataType ?? SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING;
 };
 
 /**
@@ -341,6 +538,7 @@ const bindPublisherInput = (
   topic: ITopic,
   subject: RuleTargetInput,
   message: RuleTargetInput | undefined,
+  messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
 ): RuleTargetInputProperties => {
   const stack = resolutionStack(rule, topic);
   const subjectFragment = sanitizeConstantSubjectFragment(
@@ -349,15 +547,28 @@ const bindPublisherInput = (
   const messageFragment = message === undefined
     ? { json: EVENT_JSON_VARIABLE, paths: {} }
     : bindInputFragment(rule, stack, message, PUBLISH_MESSAGE_FIELD);
+  const attributesFragment = bindMessageAttributesFragment(rule, stack, messageAttributes);
   const topicJson = stack.toJsonString(topic.topicArn);
-  const envelope = [
-    `{"${PUBLISH_TOPIC_ARN_FIELD}":${topicJson}`,
+  const fields = [
+    `"${PUBLISH_TOPIC_ARN_FIELD}":${topicJson}`,
     `"${PUBLISH_SUBJECT_FIELD}":${subjectFragment.json}`,
-    `"${PUBLISH_MESSAGE_FIELD}":${messageFragment.json}}`,
-  ].join(',');
-  const inputPathsMap = mergePathMaps(subjectFragment.paths, messageFragment.paths);
+    `"${PUBLISH_MESSAGE_FIELD}":${messageFragment.json}`,
+  ];
+  if (attributesFragment !== undefined) {
+    fields.push(`"${PUBLISH_MESSAGE_ATTRIBUTES_FIELD}":${attributesFragment.json}`);
+  }
 
-  if (!fragmentNeedsTemplate(subjectFragment) && !fragmentNeedsTemplate(messageFragment)) {
+  const envelope = `{${fields.join(',')}}`;
+  const inputPathsMap = mergePathMaps([
+    { field: PUBLISH_SUBJECT_FIELD, paths: subjectFragment.paths },
+    { field: PUBLISH_MESSAGE_FIELD, paths: messageFragment.paths },
+    { field: PUBLISH_MESSAGE_ATTRIBUTES_FIELD, paths: attributesFragment?.paths ?? {} },
+  ]);
+  const fragments = attributesFragment === undefined
+    ? [subjectFragment, messageFragment]
+    : [subjectFragment, messageFragment, attributesFragment];
+
+  if (fragments.every((fragment) => !fragmentNeedsTemplate(fragment))) {
     return { input: envelope };
   }
 
@@ -369,6 +580,67 @@ const bindPublisherInput = (
     inputTemplate: envelope,
     inputPathsMap,
   };
+};
+
+/**
+ * Build the messageAttributes JSON array and its path map.
+ */
+const bindMessageAttributesFragment = (
+  rule: IRuleRef,
+  stack: Stack,
+  attributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
+): InputFragment | undefined => {
+  if (attributes === undefined || attributes.length === 0) {
+    return undefined;
+  }
+
+  const items: string[] = [];
+  const pathMaps: { field: string; paths: { [key: string]: string } }[] = [];
+
+  attributes.forEach((attribute, index) => {
+    const fieldName = `${PUBLISH_MESSAGE_ATTRIBUTES_FIELD}${index}`;
+    const valueFragment = bindMessageAttributeValue(rule, stack, attribute.value, fieldName);
+    pathMaps.push({ field: fieldName, paths: valueFragment.paths });
+    items.push([
+      `{"${PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD}":${JSON.stringify(attribute.name)}`,
+      `"${PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD}":${JSON.stringify(resolvedMessageAttributeDataType(attribute))}`,
+      `"${PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD}":${valueFragment.json}}`,
+    ].join(','));
+  });
+
+  return {
+    json: `[${items.join(',')}]`,
+    paths: mergePathMaps(pathMaps),
+  };
+};
+
+/**
+ * Turn one attribute value into a JSON fragment.
+ */
+const bindMessageAttributeValue = (
+  rule: IRuleRef,
+  stack: Stack,
+  value: string | number | RuleTargetInput,
+  fieldName: string,
+): InputFragment => {
+  if (typeof value === 'number') {
+    return { json: JSON.stringify(value), paths: {} };
+  }
+
+  if (typeof value === 'string') {
+    const path = eventFieldPath(value);
+    if (path !== undefined) {
+      return bindInputFragment(rule, stack, RuleTargetInput.fromEventPath(path), fieldName);
+    }
+
+    return { json: JSON.stringify(value), paths: {} };
+  }
+
+  if (value instanceof RuleTargetInput) {
+    return bindInputFragment(rule, stack, value, fieldName);
+  }
+
+  throw new Error('messageAttributes value must be a string, a number, or an event input');
 };
 
 /**
@@ -474,20 +746,27 @@ const fragmentNeedsTemplate = (fragment: InputFragment): boolean => {
  * Combine path maps. The same key is allowed only when both sides name the same path.
  */
 const mergePathMaps = (
-  subjectPaths: { [key: string]: string },
-  messagePaths: { [key: string]: string },
+  maps: readonly { field: string; paths: { [key: string]: string } }[],
 ): { [key: string]: string } => {
-  for (const key of Object.keys(messagePaths)) {
-    const existing = subjectPaths[key];
-    if (existing !== undefined && existing !== messagePaths[key]) {
-      throw new Error('subject and message must not reuse an input path key for different paths');
+  const merged: { [key: string]: string } = {};
+  const owners: { [key: string]: string } = {};
+
+  for (const map of maps) {
+    for (const key of Object.keys(map.paths)) {
+      const path = map.paths[key];
+      const existing = merged[key];
+      if (existing !== undefined && existing !== path) {
+        throw new Error(
+          `${owners[key]} and ${map.field} must not reuse an input path key for different paths`,
+        );
+      }
+
+      merged[key] = path;
+      owners[key] = map.field;
     }
   }
 
-  return {
-    ...subjectPaths,
-    ...messagePaths,
-  };
+  return merged;
 };
 
 /**

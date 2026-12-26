@@ -16,11 +16,12 @@ The subject can be a fixed string or a value taken from the event, such as a pip
 - Custom SNS email subject (EventBridge cannot set subject when SNS is a direct target)
 - Subject from a string, an event path (`$.detail.state`), or `RuleTargetInput`
 - Subject sanitization for SNS Publish limits (control characters removed, max 99 chars)
+- SNS message attributes for subscription filter policies
 - EventBridge target dead-letter queue and retry settings
 
 ## How it works
 
-EventBridge invokes a small Lambda publisher with an input object of `topicArn`, `subject`, and `message`. The Lambda removes control characters from the subject, truncates it to 99 characters, and calls SNS `Publish` with that subject and message. A string or other static text subject is checked when the stack is synthesized. A subject taken from the event is checked on each invocation, and an empty result fails that invocation. The subject that reaches the Lambda must be a string. An object subject fails that invocation. String messages are published as-is. Other message values are JSON.
+EventBridge invokes a small Lambda publisher with an input object of `topicArn`, `subject`, and `message`. When `messageAttributes` is set, that array is included as well. The Lambda removes control characters from the subject, truncates it to 99 characters, and calls SNS `Publish` with that subject and message. Message attributes are sent as SNS `MessageAttributes` so subscription filters can match them. A string or other static text subject is checked when the stack is synthesized. A subject taken from the event is checked on each invocation, and an empty result fails that invocation. The subject that reaches the Lambda must be a string. An object subject fails that invocation. String messages are published as-is. Other message values are JSON.
 
 Each stack has one publisher Lambda. The generated function sets a fixed uuid, and CDK shares that function across every notifier in the stack. The target input carries that target's topic, subject, and message, so different subjects and topics still share the function. Email subscriptions are not created by this library, and the topic resource policy is not modified—add subscriptions in the console or API when addresses change.
 
@@ -108,12 +109,34 @@ rule.addTarget(new EventEmailNotifier(topic, {
 
 `RuleTargetInput.fromEventPath('$.detail.state')` sets the same kind of subject. `RuleTargetInput.fromText('Pipeline failed')` sets a static subject.
 
+### Message attributes
+
+```typescript
+import { EventField } from 'aws-cdk-lib/aws-events';
+
+rule.addTarget(new EventEmailNotifier(topic, {
+  subject: 'Pipeline failed',
+  messageAttributes: [
+    {
+      name: 'eventType',
+      value: EventField.fromPath('$.detail-type'),
+    },
+    {
+      name: 'attempt',
+      value: 1,
+      dataType: 'Number',
+    },
+  ],
+}));
+```
+
 ## Options
 
 | Name | Type | Default | Description |
 | --- | --- | --- | --- |
 | `subject` | `string \| events.RuleTargetInput` | _(required)_ | SNS email subject. A string or `RuleTargetInput.fromText` is sanitized at synthesis. An event path is sanitized when the Lambda runs. An object subject fails that invocation |
 | `message` | `events.RuleTargetInput` | entire EventBridge event | SNS message body. Strings are published as-is. Other values are JSON |
+| `messageAttributes` | `EventEmailNotifierMessageAttribute[]` | none | SNS message attributes for subscription filters. Each `value` is a string, a number, or `RuleTargetInput`. `dataType` is `String` or `Number` |
 | `deadLetterQueue` | `sqs.IQueue` | none | EventBridge target DLQ in the same region as the rule |
 | `retryAttempts` | `number` | `185` | EventBridge retry attempts |
 | `maxEventAge` | `Duration` | `24 hours` | Maximum event age for retries |

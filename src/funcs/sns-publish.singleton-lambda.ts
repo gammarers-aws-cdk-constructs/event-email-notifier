@@ -7,6 +7,7 @@ import {
 } from '../settings/consts';
 import { parsePublishRequest } from './core/parse-publish-request';
 import { sanitizeSnsSubject } from './core/sanitize-sns-subject';
+import { toSnsMessageAttributes } from './core/sns-message-attributes';
 
 // Region comes from the Lambda environment. HTTP timeouts stay inside the function timeout across retries.
 const sns = new SNSClient({
@@ -40,6 +41,7 @@ export const toSnsMessage = (event: unknown): string => {
  * Publish the EventBridge payload to SNS.
  *
  * The event is `{ topicArn, subject, message }` from the input transformer.
+ * Optional `messageAttributes` are sent as SNS MessageAttributes.
  * The subject is sanitized to SNS limits before Publish.
  *
  * @param event - Payload EventBridge passed to the function
@@ -47,6 +49,7 @@ export const toSnsMessage = (event: unknown): string => {
  * @throws Error when `topicArn` is missing, empty, or not a string
  * @throws Error when `subject` is not a string, or is empty after sanitization
  * @throws Error when `message` is missing
+ * @throws Error when `messageAttributes` is present and is not an array of valid attributes
  */
 export const handler = async (event: unknown): Promise<void> => {
   const request = parsePublishRequest(event);
@@ -58,9 +61,20 @@ export const handler = async (event: unknown): Promise<void> => {
     );
   }
 
+  const messageAttributes = toSnsMessageAttributes(request.messageAttributes);
+  if (messageAttributes === undefined) {
+    await sns.send(new PublishCommand({
+      TopicArn: request.topicArn,
+      Subject: subject,
+      Message: toSnsMessage(request.message),
+    }));
+    return;
+  }
+
   await sns.send(new PublishCommand({
     TopicArn: request.topicArn,
     Subject: subject,
     Message: toSnsMessage(request.message),
+    MessageAttributes: messageAttributes,
   }));
 };

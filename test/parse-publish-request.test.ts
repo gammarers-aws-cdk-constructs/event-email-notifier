@@ -1,8 +1,13 @@
 import { parsePublishRequest } from '../src/funcs/core/parse-publish-request';
 import {
+  PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
+  PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
   PUBLISH_MESSAGE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
+  SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
 } from '../src/settings/consts';
 
 const topicArn = 'arn:aws:sns:us-east-1:123456789012:alerts';
@@ -17,6 +22,32 @@ describe('parsePublishRequest', () => {
       topicArn,
       subject: 'Pipeline failed',
       message: { state: 'FAILED' },
+    });
+  });
+
+  test('reads message attributes', () => {
+    expect(parsePublishRequest({
+      [PUBLISH_TOPIC_ARN_FIELD]: topicArn,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+      [PUBLISH_MESSAGE_ATTRIBUTES_FIELD]: [
+        {
+          [PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD]: 'eventType',
+          [PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD]: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+          [PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD]: 'failed',
+        },
+      ],
+    })).toEqual({
+      topicArn,
+      subject: 'Pipeline failed',
+      message: 'body',
+      messageAttributes: [
+        {
+          name: 'eventType',
+          dataType: SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
+          value: 'failed',
+        },
+      ],
     });
   });
 

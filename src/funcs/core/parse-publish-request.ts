@@ -1,4 +1,9 @@
 import {
+  parsePublishMessageAttributes,
+  type PublishMessageAttribute,
+} from './sns-message-attributes';
+import {
+  PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
   PUBLISH_MESSAGE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
@@ -14,6 +19,8 @@ export interface PublishRequest {
   readonly subject: string;
   /** Value published as the SNS message body. */
   readonly message: unknown;
+  /** Optional SNS message attributes for subscription filters. */
+  readonly messageAttributes?: readonly PublishMessageAttribute[];
 }
 
 const isRecord = (event: unknown): event is Record<string, unknown> => {
@@ -43,8 +50,9 @@ const shownValue = (value: unknown): string => {
  * Read the publisher payload produced by the EventBridge input transformer.
  *
  * @param event - Lambda event
- * @returns Topic, subject, and message body
+ * @returns Topic, subject, message body, and optional message attributes
  * @throws Error when `topicArn` is missing, empty, or not a string, `subject` is not a string, or `message` is missing
+ * @throws Error when `messageAttributes` is present and is not an array of valid attributes
  */
 export const parsePublishRequest = (event: unknown): PublishRequest => {
   if (!isRecord(event)) {
@@ -56,6 +64,7 @@ export const parsePublishRequest = (event: unknown): PublishRequest => {
   const topicArn = event[PUBLISH_TOPIC_ARN_FIELD];
   const subject = event[PUBLISH_SUBJECT_FIELD];
   const message = event[PUBLISH_MESSAGE_FIELD];
+  const messageAttributes = parsePublishMessageAttributes(event[PUBLISH_MESSAGE_ATTRIBUTES_FIELD]);
 
   if (!Object.hasOwn(event, PUBLISH_MESSAGE_FIELD) || message === undefined) {
     throw new Error('message is undefined, expected a value');
@@ -69,9 +78,18 @@ export const parsePublishRequest = (event: unknown): PublishRequest => {
     throw new Error(`subject is ${shownValue(subject)}, expected a string`);
   }
 
+  if (messageAttributes === undefined) {
+    return {
+      topicArn,
+      subject,
+      message,
+    };
+  }
+
   return {
     topicArn,
     subject,
     message,
+    messageAttributes,
   };
 };

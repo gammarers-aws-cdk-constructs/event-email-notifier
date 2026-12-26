@@ -3,6 +3,71 @@
 
 ## Structs <a name="Structs" id="Structs"></a>
 
+### EventEmailNotifierMessageAttribute <a name="EventEmailNotifierMessageAttribute" id="event-email-notifier.EventEmailNotifierMessageAttribute"></a>
+
+One SNS message attribute used for subscription filtering.
+
+#### Initializer <a name="Initializer" id="event-email-notifier.EventEmailNotifierMessageAttribute.Initializer"></a>
+
+```typescript
+import { EventEmailNotifierMessageAttribute } from 'event-email-notifier'
+
+const eventEmailNotifierMessageAttribute: EventEmailNotifierMessageAttribute = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute.property.name">name</a></code> | <code>string</code> | Attribute name. |
+| <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute.property.value">value</a></code> | <code>number \| string \| aws-cdk-lib.aws_events.RuleTargetInput</code> | Attribute value. |
+| <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute.property.dataType">dataType</a></code> | <code>string</code> | SNS data type. |
+
+---
+
+##### `name`<sup>Required</sup> <a name="name" id="event-email-notifier.EventEmailNotifierMessageAttribute.property.name"></a>
+
+```typescript
+public readonly name: string;
+```
+
+- *Type:* string
+
+Attribute name.
+
+Must follow SNS message attribute name rules.
+
+---
+
+##### `value`<sup>Required</sup> <a name="value" id="event-email-notifier.EventEmailNotifierMessageAttribute.property.value"></a>
+
+```typescript
+public readonly value: number | string | RuleTargetInput;
+```
+
+- *Type:* number | string | aws-cdk-lib.aws_events.RuleTargetInput
+
+Attribute value.
+
+A string or number is embedded in the target input. An event path such as
+`events.EventField.fromPath('$.detail-type')` or a `RuleTargetInput` is
+resolved by the EventBridge input transformer on each event.
+
+---
+
+##### `dataType`<sup>Optional</sup> <a name="dataType" id="event-email-notifier.EventEmailNotifierMessageAttribute.property.dataType"></a>
+
+```typescript
+public readonly dataType: string;
+```
+
+- *Type:* string
+- *Default:* String
+
+SNS data type.
+
+---
+
 ### EventEmailNotifierProps <a name="EventEmailNotifierProps" id="event-email-notifier.EventEmailNotifierProps"></a>
 
 Properties for {@link EventEmailNotifier}.
@@ -23,6 +88,7 @@ const eventEmailNotifierProps: EventEmailNotifierProps = { ... }
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.deadLetterQueue">deadLetterQueue</a></code> | <code>aws-cdk-lib.aws_sqs.IQueue</code> | SQS queue used as the EventBridge target dead-letter queue. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.maxEventAge">maxEventAge</a></code> | <code>aws-cdk-lib.Duration</code> | Maximum age of an event for EventBridge retries to this target. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.message">message</a></code> | <code>aws-cdk-lib.aws_events.RuleTargetInput</code> | Message body published to SNS. |
+| <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageAttributes">messageAttributes</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute">EventEmailNotifierMessageAttribute</a>[]</code> | SNS message attributes published with the message. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.retryAttempts">retryAttempts</a></code> | <code>number</code> | Maximum number of EventBridge retry attempts for this target. |
 
 ---
@@ -95,6 +161,22 @@ Strings are published as-is. Other values are JSON-serialized.
 
 ---
 
+##### `messageAttributes`<sup>Optional</sup> <a name="messageAttributes" id="event-email-notifier.EventEmailNotifierProps.property.messageAttributes"></a>
+
+```typescript
+public readonly messageAttributes: EventEmailNotifierMessageAttribute[];
+```
+
+- *Type:* <a href="#event-email-notifier.EventEmailNotifierMessageAttribute">EventEmailNotifierMessageAttribute</a>[]
+- *Default:* no message attributes
+
+SNS message attributes published with the message.
+
+Subscription filter policies can match these attributes. Each value is a
+string, a number, or a `RuleTargetInput` taken from the event.
+
+---
+
 ##### `retryAttempts`<sup>Optional</sup> <a name="retryAttempts" id="event-email-notifier.EventEmailNotifierProps.property.retryAttempts"></a>
 
 ```typescript
@@ -121,8 +203,9 @@ target (it stays "AWS Notification Message"). This target routes through
 Lambda so Publish can set Subject.
 
 The Lambda event is `{ topicArn, subject, message }` built with an input
-transformer. Static subjects are checked at synthesis. Subjects taken from
-the event are checked on each invocation.
+transformer. Optional `messageAttributes` are included when set. Static
+subjects are checked at synthesis. Subjects taken from the event are
+checked on each invocation.
 
 CDK keeps one publisher Lambda per stack for this publisher's uuid.
 Every target in that stack invokes it, and the target input carries
@@ -152,7 +235,7 @@ new EventEmailNotifier(topic: ITopic, props: EventEmailNotifierProps)
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.topic">topic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | - SNS topic used for email delivery. |
-| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, and EventBridge retry / DLQ options. |
+| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, message attributes, and EventBridge retry / DLQ options. |
 
 ---
 
@@ -168,7 +251,7 @@ SNS topic used for email delivery.
 
 - *Type:* <a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a>
 
-Subject, message, and EventBridge retry / DLQ options.
+Subject, message, message attributes, and EventBridge retry / DLQ options.
 
 ---
 
@@ -189,6 +272,7 @@ public bind(rule: IRuleRef, id?: string): RuleTargetConfig
 Bind this notifier as an EventBridge rule target (Lambda → SNS Publish).
 
 The target input is an object with `topicArn`, `subject`, and `message`.
+`messageAttributes` is included when the construct was given attributes.
 The publisher Lambda is a CDK singleton function, shared per stack by a
 fixed uuid. Each bind declares it under the rule, named after the target
 `id`; that declaration does not add a resource.
