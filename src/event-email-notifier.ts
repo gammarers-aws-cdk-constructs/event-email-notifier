@@ -19,11 +19,14 @@ import {
   PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
+  PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_GROUP_ID_FIELD,
   PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
   PUBLISHER_TIMEOUT_SECONDS,
+  SNS_FIFO_ID_MAX_LENGTH,
   SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_NUMBER,
   SNS_MESSAGE_ATTRIBUTE_DATA_TYPE_STRING,
   SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH,
@@ -132,6 +135,27 @@ export interface EventEmailNotifierProps {
   readonly messageStructure?: typeof SNS_MESSAGE_STRUCTURE_JSON;
 
   /**
+   * FIFO topic message group.
+   *
+   * Required when the topic is FIFO. A string is embedded in the target input.
+   * An event path or `RuleTargetInput` is resolved on each event.
+   *
+   * @default - omitted for a standard topic
+   */
+  readonly messageGroupId?: string | RuleTargetInput;
+
+  /**
+   * FIFO topic deduplication id.
+   *
+   * Optional when the topic has content-based deduplication. A string is
+   * embedded in the target input. An event path or `RuleTargetInput` is
+   * resolved on each event.
+   *
+   * @default - omitted; SNS uses content-based deduplication when that is enabled
+   */
+  readonly messageDeduplicationId?: string | RuleTargetInput;
+
+  /**
    * SQS queue used as the EventBridge target dead-letter queue.
    *
    * The queue must be in the same region as the rule. In the same account,
@@ -179,9 +203,10 @@ export const sanitizeSnsSubject = (subject: string): string => {
  * Lambda so Publish can set Subject.
  *
  * The Lambda event is `{ topicArn, subject, message }` built with an input
- * transformer. Optional `messageAttributes` and `messageStructure` are
- * included when set. Static subjects are checked at synthesis. Subjects
- * taken from the event are checked on each invocation.
+ * transformer. Optional `messageAttributes`, `messageStructure`,
+ * `messageGroupId`, and `messageDeduplicationId` are included when set.
+ * Static subjects are checked at synthesis. Subjects taken from the event
+ * are checked on each invocation.
  *
  * CDK keeps one publisher Lambda per stack for this publisher's uuid.
  * Every target in that stack invokes it, and the target input carries
@@ -202,10 +227,11 @@ export class EventEmailNotifier implements IRuleTarget {
 
   /**
    * @param topic - SNS topic used for email delivery
-   * @param props - Subject, message, message attributes, message structure, and EventBridge retry / DLQ options
+   * @param props - Subject, message, message attributes, message structure, FIFO ids, and EventBridge retry / DLQ options
    * @throws Error when a string subject is empty after sanitization, or is an unresolved token that is not an event path
    * @throws Error when a message attribute name, data type, or static value is invalid
    * @throws Error when `messageStructure` is set and is not `json`, or when `json` is set without `message`
+   * @throws Error when FIFO ids do not match the topic, or a static FIFO id is empty or too long
    */
   constructor(topic: ITopic, props: EventEmailNotifierProps) {
     this.topic = topic;
@@ -213,13 +239,14 @@ export class EventEmailNotifier implements IRuleTarget {
     ensureSubjectAtConstruction(props.subject);
     ensureMessageAttributes(props.messageAttributes);
     ensureMessageStructure(props.messageStructure, props.message);
+    ensureFifoPublishProps(topic, props);
   }
 
   /**
    * Bind this notifier as an EventBridge rule target (Lambda → SNS Publish).
    *
    * The target input is an object with `topicArn`, `subject`, and `message`.
-   * `messageAttributes` and `messageStructure` are included when those props are set.
+   * `messageAttributes`, `messageStructure`, `messageGroupId`, and `messageDeduplicationId` are included when those props are set.
    * The publisher Lambda is a CDK singleton function, shared per stack by a
    * fixed uuid. Each bind declares it under the rule, named after the target
    * `id`; that declaration does not add a resource.
@@ -231,6 +258,7 @@ export class EventEmailNotifier implements IRuleTarget {
    * @throws Error when the subject, message, or a message attribute value is not text, an event path, or an object input
    * @throws Error when two input fields reuse an input path key for different paths
    * @throws Error when `messageStructure` is `json` and a static `message` is not a JSON object with `default`
+   * @throws Error when a FIFO id is not text, an event path, or an object input
    * @throws Error when `deadLetterQueue` is in a different region from the rule
    */
   public bind(rule: IRuleRef, id?: string): RuleTargetConfig {
@@ -252,6 +280,8 @@ export class EventEmailNotifier implements IRuleTarget {
         this.props.message,
         this.props.messageAttributes,
         this.props.messageStructure,
+        this.props.messageGroupId,
+        this.props.messageDeduplicationId,
       ),
       targetResource: handler,
     };
@@ -272,6 +302,8 @@ class PublisherEventInput extends RuleTargetInput {
   private readonly message: RuleTargetInput | undefined;
   private readonly messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined;
   private readonly messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined;
+  private readonly messageGroupId: string | RuleTargetInput | undefined;
+  private readonly messageDeduplicationId: string | RuleTargetInput | undefined;
 
   constructor(
     topic: ITopic,
@@ -279,6 +311,8 @@ class PublisherEventInput extends RuleTargetInput {
     message: RuleTargetInput | undefined,
     messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
     messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined,
+    messageGroupId: string | RuleTargetInput | undefined,
+    messageDeduplicationId: string | RuleTargetInput | undefined,
   ) {
     super();
     this.topic = topic;
@@ -286,6 +320,8 @@ class PublisherEventInput extends RuleTargetInput {
     this.message = message;
     this.messageAttributes = messageAttributes;
     this.messageStructure = messageStructure;
+    this.messageGroupId = messageGroupId;
+    this.messageDeduplicationId = messageDeduplicationId;
   }
 
   public bind(rule: IRuleRef): RuleTargetInputProperties {
@@ -296,9 +332,53 @@ class PublisherEventInput extends RuleTargetInput {
       this.message,
       this.messageAttributes,
       this.messageStructure,
+      this.messageGroupId,
+      this.messageDeduplicationId,
     );
   }
 }
+
+/**
+ * Reject FIFO publish ids that do not match the topic or a static SNS limit.
+ */
+const ensureFifoPublishProps = (topic: ITopic, props: EventEmailNotifierProps): void => {
+  const hasFifoId = props.messageGroupId !== undefined || props.messageDeduplicationId !== undefined;
+
+  if (topic.fifo === true && props.messageGroupId === undefined) {
+    throw new Error('messageGroupId is required for a FIFO topic');
+  }
+
+  if (topic.fifo === false && hasFifoId) {
+    throw new Error('messageGroupId and messageDeduplicationId are only valid for a FIFO topic');
+  }
+
+  ensureStaticFifoId(props.messageGroupId, 'messageGroupId');
+  ensureStaticFifoId(props.messageDeduplicationId, 'messageDeduplicationId');
+};
+
+/**
+ * Reject a static FIFO id that SNS cannot publish.
+ */
+const ensureStaticFifoId = (
+  value: string | RuleTargetInput | undefined,
+  fieldName: string,
+): void => {
+  if (value === undefined || value instanceof RuleTargetInput) {
+    return;
+  }
+
+  if (eventFieldPath(value) !== undefined) {
+    return;
+  }
+
+  if (Token.isUnresolved(value)) {
+    throw new Error(`${fieldName} must be a string or an event path`);
+  }
+
+  if (value.length === 0 || value.length > SNS_FIFO_ID_MAX_LENGTH) {
+    throw new Error(`${fieldName} must be a non-empty string of at most ${SNS_FIFO_ID_MAX_LENGTH} characters`);
+  }
+};
 
 /**
  * Reject a message structure that SNS cannot publish, and json without a message.
@@ -636,6 +716,8 @@ const bindPublisherInput = (
   message: RuleTargetInput | undefined,
   messageAttributes: readonly EventEmailNotifierMessageAttribute[] | undefined,
   messageStructure: typeof SNS_MESSAGE_STRUCTURE_JSON | undefined,
+  messageGroupId: string | RuleTargetInput | undefined,
+  messageDeduplicationId: string | RuleTargetInput | undefined,
 ): RuleTargetInputProperties => {
   const stack = resolutionStack(rule, topic);
   const subjectFragment = sanitizeConstantSubjectFragment(
@@ -646,6 +728,13 @@ const bindPublisherInput = (
     : bindInputFragment(rule, stack, message, PUBLISH_MESSAGE_FIELD);
   ensureStaticJsonMessage(messageStructure, messageFragment);
   const attributesFragment = bindMessageAttributesFragment(rule, stack, messageAttributes);
+  const groupFragment = bindOptionalFifoId(rule, stack, messageGroupId, PUBLISH_MESSAGE_GROUP_ID_FIELD);
+  const dedupFragment = bindOptionalFifoId(
+    rule,
+    stack,
+    messageDeduplicationId,
+    PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
+  );
   const topicJson = stack.toJsonString(topic.topicArn);
   const fields = [
     `"${PUBLISH_TOPIC_ARN_FIELD}":${topicJson}`,
@@ -660,15 +749,29 @@ const bindPublisherInput = (
     fields.push(`"${PUBLISH_MESSAGE_STRUCTURE_FIELD}":${JSON.stringify(messageStructure)}`);
   }
 
+  if (groupFragment !== undefined) {
+    fields.push(`"${PUBLISH_MESSAGE_GROUP_ID_FIELD}":${groupFragment.json}`);
+  }
+
+  if (dedupFragment !== undefined) {
+    fields.push(`"${PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD}":${dedupFragment.json}`);
+  }
+
   const envelope = `{${fields.join(',')}}`;
   const inputPathsMap = mergePathMaps([
     { field: PUBLISH_SUBJECT_FIELD, paths: subjectFragment.paths },
     { field: PUBLISH_MESSAGE_FIELD, paths: messageFragment.paths },
     { field: PUBLISH_MESSAGE_ATTRIBUTES_FIELD, paths: attributesFragment?.paths ?? {} },
+    { field: PUBLISH_MESSAGE_GROUP_ID_FIELD, paths: groupFragment?.paths ?? {} },
+    { field: PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD, paths: dedupFragment?.paths ?? {} },
   ]);
-  const fragments = attributesFragment === undefined
-    ? [subjectFragment, messageFragment]
-    : [subjectFragment, messageFragment, attributesFragment];
+  const fragments = [
+    subjectFragment,
+    messageFragment,
+    attributesFragment,
+    groupFragment,
+    dedupFragment,
+  ].filter((fragment): fragment is InputFragment => fragment !== undefined);
 
   if (fragments.every((fragment) => !fragmentNeedsTemplate(fragment))) {
     return { input: envelope };
@@ -714,6 +817,35 @@ const bindMessageAttributesFragment = (
     json: `[${items.join(',')}]`,
     paths: mergePathMaps(pathMaps),
   };
+};
+
+/**
+ * Turn an optional FIFO id into a JSON fragment.
+ */
+const bindOptionalFifoId = (
+  rule: IRuleRef,
+  stack: Stack,
+  value: string | RuleTargetInput | undefined,
+  fieldName: string,
+): InputFragment | undefined => {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (typeof value === 'string') {
+    const path = eventFieldPath(value);
+    if (path !== undefined) {
+      return bindInputFragment(rule, stack, RuleTargetInput.fromEventPath(path), fieldName);
+    }
+
+    return { json: JSON.stringify(value), paths: {} };
+  }
+
+  if (value instanceof RuleTargetInput) {
+    return bindInputFragment(rule, stack, value, fieldName);
+  }
+
+  throw new Error(`${fieldName} must be a string, an event path, or an event input`);
 };
 
 /**

@@ -18,11 +18,12 @@ The subject can be a fixed string or a value taken from the event, such as a pip
 - Subject sanitization for SNS Publish limits (control characters removed, max 99 chars)
 - SNS message attributes for subscription filter policies
 - Protocol-specific SNS bodies with `messageStructure: 'json'`
+- FIFO topic `messageGroupId` and `messageDeduplicationId`
 - EventBridge target dead-letter queue and retry settings
 
 ## How it works
 
-EventBridge invokes a small Lambda publisher with an input object of `topicArn`, `subject`, and `message`. When `messageAttributes` is set, that array is included as well. When `messageStructure` is `json`, that field is included too. The Lambda removes control characters from the subject, truncates it to 99 characters, and calls SNS `Publish` with that subject and message. Message attributes are sent as SNS `MessageAttributes` so subscription filters can match them. A `json` message structure is sent as SNS `MessageStructure`, and the body must be a JSON object with a string `default` key. A string or other static text subject is checked when the stack is synthesized. A subject taken from the event is checked on each invocation, and an empty result fails that invocation. The subject that reaches the Lambda must be a string. An object subject fails that invocation. String messages are published as-is. Other message values are JSON.
+EventBridge invokes a small Lambda publisher with an input object of `topicArn`, `subject`, and `message`. When `messageAttributes` is set, that array is included as well. When `messageStructure` is `json`, that field is included too. The Lambda removes control characters from the subject, truncates it to 99 characters, and calls SNS `Publish` with that subject and message. Message attributes are sent as SNS `MessageAttributes` so subscription filters can match them. A `json` message structure is sent as SNS `MessageStructure`, and the body must be a JSON object with a string `default` key. FIFO topics receive `MessageGroupId`, and `MessageDeduplicationId` when that prop is set. A string or other static text subject is checked when the stack is synthesized. A subject taken from the event is checked on each invocation, and an empty result fails that invocation. The subject that reaches the Lambda must be a string. An object subject fails that invocation. String messages are published as-is. Other message values are JSON.
 
 Each stack has one publisher Lambda. The generated function sets a fixed uuid, and CDK shares that function across every notifier in the stack. The target input carries that target's topic, subject, and message, so different subjects and topics still share the function. Email subscriptions are not created by this library, and the topic resource policy is not modified—add subscriptions in the console or API when addresses change.
 
@@ -146,6 +147,22 @@ rule.addTarget(new EventEmailNotifier(topic, {
 }));
 ```
 
+### FIFO topic
+
+```typescript
+import { Topic } from 'aws-cdk-lib/aws-sns';
+
+const fifoTopic = new Topic(this, 'AlertFifoTopic', {
+  fifo: true,
+  contentBasedDeduplication: true,
+});
+
+rule.addTarget(new EventEmailNotifier(fifoTopic, {
+  subject: 'Pipeline failed',
+  messageGroupId: 'pipeline-alerts',
+}));
+```
+
 ## Options
 
 | Name | Type | Default | Description |
@@ -154,6 +171,8 @@ rule.addTarget(new EventEmailNotifier(topic, {
 | `message` | `events.RuleTargetInput` | entire EventBridge event | SNS message body. Strings are published as-is. Other values are JSON |
 | `messageAttributes` | `EventEmailNotifierMessageAttribute[]` | none | SNS message attributes for subscription filters. Each `value` is a string, a number, or `RuleTargetInput`. `dataType` is `String` or `Number` |
 | `messageStructure` | `'json'` | same body for every protocol | Set to `json` to publish a protocol-specific body. `message` is required and must be a JSON object with a string `default` key |
+| `messageGroupId` | `string \| events.RuleTargetInput` | none | Required for a FIFO topic. A string, an event path, or `RuleTargetInput` |
+| `messageDeduplicationId` | `string \| events.RuleTargetInput` | none | Optional FIFO deduplication id. Omit it when the topic uses content-based deduplication |
 | `deadLetterQueue` | `sqs.IQueue` | none | EventBridge target DLQ in the same region as the rule |
 | `retryAttempts` | `number` | `185` | EventBridge retry attempts |
 | `maxEventAge` | `Duration` | `24 hours` | Maximum event age for retries |
@@ -173,6 +192,7 @@ See [API.md](API.md).
 - A subject taken from the event is inserted by the EventBridge input transformer. EventBridge does not escape quotes or control characters in that value. If the target input is no longer valid JSON, the Lambda is not invoked and cannot trim the subject.
 - The publisher role can call `sns:Publish` on every topic passed to this construct in the same stack. A second topic adds another publish statement on that same role.
 - A dead-letter queue in the same account receives `sqs:SendMessage` for this rule. A queue in another account does not, so that permission stays on the queue policy. The queue and the rule must be in the same region.
+- SNS FIFO topics accept `messageGroupId` and `messageDeduplicationId`. FIFO topics do not deliver to email subscriptions.
 
 ## Troubleshooting
 

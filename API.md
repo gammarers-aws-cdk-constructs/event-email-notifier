@@ -89,6 +89,8 @@ const eventEmailNotifierProps: EventEmailNotifierProps = { ... }
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.maxEventAge">maxEventAge</a></code> | <code>aws-cdk-lib.Duration</code> | Maximum age of an event for EventBridge retries to this target. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.message">message</a></code> | <code>aws-cdk-lib.aws_events.RuleTargetInput</code> | Message body published to SNS. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageAttributes">messageAttributes</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute">EventEmailNotifierMessageAttribute</a>[]</code> | SNS message attributes published with the message. |
+| <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageDeduplicationId">messageDeduplicationId</a></code> | <code>string \| aws-cdk-lib.aws_events.RuleTargetInput</code> | FIFO topic deduplication id. |
+| <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageGroupId">messageGroupId</a></code> | <code>string \| aws-cdk-lib.aws_events.RuleTargetInput</code> | FIFO topic message group. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageStructure">messageStructure</a></code> | <code>string</code> | SNS `MessageStructure` used when publishing. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.retryAttempts">retryAttempts</a></code> | <code>number</code> | Maximum number of EventBridge retry attempts for this target. |
 
@@ -178,6 +180,39 @@ string, a number, or a `RuleTargetInput` taken from the event.
 
 ---
 
+##### `messageDeduplicationId`<sup>Optional</sup> <a name="messageDeduplicationId" id="event-email-notifier.EventEmailNotifierProps.property.messageDeduplicationId"></a>
+
+```typescript
+public readonly messageDeduplicationId: string | RuleTargetInput;
+```
+
+- *Type:* string | aws-cdk-lib.aws_events.RuleTargetInput
+- *Default:* omitted; SNS uses content-based deduplication when that is enabled
+
+FIFO topic deduplication id.
+
+Optional when the topic has content-based deduplication. A string is
+embedded in the target input. An event path or `RuleTargetInput` is
+resolved on each event.
+
+---
+
+##### `messageGroupId`<sup>Optional</sup> <a name="messageGroupId" id="event-email-notifier.EventEmailNotifierProps.property.messageGroupId"></a>
+
+```typescript
+public readonly messageGroupId: string | RuleTargetInput;
+```
+
+- *Type:* string | aws-cdk-lib.aws_events.RuleTargetInput
+- *Default:* omitted for a standard topic
+
+FIFO topic message group.
+
+Required when the topic is FIFO. A string is embedded in the target input.
+An event path or `RuleTargetInput` is resolved on each event.
+
+---
+
 ##### `messageStructure`<sup>Optional</sup> <a name="messageStructure" id="event-email-notifier.EventEmailNotifierProps.property.messageStructure"></a>
 
 ```typescript
@@ -221,9 +256,10 @@ target (it stays "AWS Notification Message"). This target routes through
 Lambda so Publish can set Subject.
 
 The Lambda event is `{ topicArn, subject, message }` built with an input
-transformer. Optional `messageAttributes` and `messageStructure` are
-included when set. Static subjects are checked at synthesis. Subjects
-taken from the event are checked on each invocation.
+transformer. Optional `messageAttributes`, `messageStructure`,
+`messageGroupId`, and `messageDeduplicationId` are included when set.
+Static subjects are checked at synthesis. Subjects taken from the event
+are checked on each invocation.
 
 CDK keeps one publisher Lambda per stack for this publisher's uuid.
 Every target in that stack invokes it, and the target input carries
@@ -253,7 +289,7 @@ new EventEmailNotifier(topic: ITopic, props: EventEmailNotifierProps)
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.topic">topic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | - SNS topic used for email delivery. |
-| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, message attributes, message structure, and EventBridge retry / DLQ options. |
+| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, message attributes, message structure, FIFO ids, and EventBridge retry / DLQ options. |
 
 ---
 
@@ -269,7 +305,7 @@ SNS topic used for email delivery.
 
 - *Type:* <a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a>
 
-Subject, message, message attributes, message structure, and EventBridge retry / DLQ options.
+Subject, message, message attributes, message structure, FIFO ids, and EventBridge retry / DLQ options.
 
 ---
 
@@ -290,7 +326,7 @@ public bind(rule: IRuleRef, id?: string): RuleTargetConfig
 Bind this notifier as an EventBridge rule target (Lambda → SNS Publish).
 
 The target input is an object with `topicArn`, `subject`, and `message`.
-`messageAttributes` and `messageStructure` are included when those props are set.
+`messageAttributes`, `messageStructure`, `messageGroupId`, and `messageDeduplicationId` are included when those props are set.
 The publisher Lambda is a CDK singleton function, shared per stack by a
 fixed uuid. Each bind declares it under the rule, named after the target
 `id`; that declaration does not add a resource.

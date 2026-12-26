@@ -38,6 +38,30 @@ export const SNS_MESSAGE_STRUCTURE_JSON = 'json';
 export const SNS_MESSAGE_STRUCTURE_DEFAULT_KEY = 'default';
 
 /**
+ * JSON field carrying SNS MessageGroupId in the publisher payload.
+ */
+export const PUBLISH_MESSAGE_GROUP_ID_FIELD = 'messageGroupId';
+
+/**
+ * JSON field carrying SNS MessageDeduplicationId in the publisher payload.
+ */
+export const PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD = 'messageDeduplicationId';
+
+/**
+ * Suffix on FIFO SNS topic names and ARNs.
+ *
+ * @see https://docs.aws.amazon.com/sns/latest/dg/fifo-topic-code-examples.html
+ */
+export const SNS_FIFO_TOPIC_SUFFIX = '.fifo';
+
+/**
+ * Maximum length of MessageGroupId and MessageDeduplicationId.
+ *
+ * @see https://docs.aws.amazon.com/sns/latest/api/API_Publish.html
+ */
+export const SNS_FIFO_ID_MAX_LENGTH = 128;
+
+/**
  * JSON field carrying one message attribute name in the publisher payload.
  */
 export const PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD = 'name';

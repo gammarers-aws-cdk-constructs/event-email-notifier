@@ -9,6 +9,7 @@ import {
 } from '../settings/consts';
 import { parsePublishRequest } from './core/parse-publish-request';
 import { sanitizeSnsSubject } from './core/sanitize-sns-subject';
+import { ensureFifoPublishIds } from './core/sns-fifo-ids';
 import { ensureSnsJsonMessageValue } from './core/sns-json-message';
 import { toSnsMessageAttributes } from './core/sns-message-attributes';
 
@@ -66,6 +67,7 @@ export const ensureSnsJsonMessage = (message: string): void => {
  * The event is `{ topicArn, subject, message }` from the input transformer.
  * Optional `messageAttributes` are sent as SNS MessageAttributes.
  * Optional `messageStructure` `json` is sent as SNS MessageStructure.
+ * Optional FIFO ids are sent as MessageGroupId and MessageDeduplicationId.
  * The subject is sanitized to SNS limits before Publish.
  *
  * @param event - Payload EventBridge passed to the function
@@ -75,6 +77,7 @@ export const ensureSnsJsonMessage = (message: string): void => {
  * @throws Error when `message` is missing
  * @throws Error when `messageAttributes` is present and is not an array of valid attributes
  * @throws Error when `messageStructure` is `json` and the body is not a JSON object with `default`
+ * @throws Error when a FIFO topic has no `messageGroupId`, or a standard topic has a FIFO id
  */
 export const handler = async (event: unknown): Promise<void> => {
   const request = parsePublishRequest(event);
@@ -86,12 +89,22 @@ export const handler = async (event: unknown): Promise<void> => {
     );
   }
 
+  ensureFifoPublishIds(request.topicArn, request.messageGroupId, request.messageDeduplicationId);
+
   const message = toSnsMessage(request.message);
   const input: PublishCommandInput = {
     TopicArn: request.topicArn,
     Subject: subject,
     Message: message,
   };
+
+  if (request.messageGroupId !== undefined) {
+    input.MessageGroupId = request.messageGroupId;
+  }
+
+  if (request.messageDeduplicationId !== undefined) {
+    input.MessageDeduplicationId = request.messageDeduplicationId;
+  }
 
   const messageAttributes = toSnsMessageAttributes(request.messageAttributes);
   if (messageAttributes !== undefined) {

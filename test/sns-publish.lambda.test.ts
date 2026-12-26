@@ -7,7 +7,9 @@ import {
   PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
+  PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_GROUP_ID_FIELD,
   PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
@@ -174,6 +176,43 @@ describe('handler', () => {
       ...publishEvent('Pipeline failed', '{"email":"Mail body"}'),
       [PUBLISH_MESSAGE_STRUCTURE_FIELD]: SNS_MESSAGE_STRUCTURE_JSON,
     })).rejects.toThrow(/JSON object with default/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
+  });
+
+  test('publishes FIFO ids', async () => {
+    const fifoArn = `${topicArn}.fifo`;
+
+    await handler({
+      [PUBLISH_TOPIC_ARN_FIELD]: fifoArn,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+      [PUBLISH_MESSAGE_GROUP_ID_FIELD]: 'pipeline-alerts',
+      [PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD]: 'pipeline-1',
+    });
+
+    expect(snsMock).toHaveReceivedCommandWith(PublishCommand, {
+      TopicArn: fifoArn,
+      Subject: 'Pipeline failed',
+      Message: 'body',
+      MessageGroupId: 'pipeline-alerts',
+      MessageDeduplicationId: 'pipeline-1',
+    });
+  });
+
+  test('fails when a FIFO topic has no messageGroupId', async () => {
+    await expect(handler({
+      [PUBLISH_TOPIC_ARN_FIELD]: `${topicArn}.fifo`,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+    })).rejects.toThrow(/expected messageGroupId/);
+    expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
+  });
+
+  test('fails when a standard topic has a FIFO id', async () => {
+    await expect(handler({
+      ...publishEvent('Pipeline failed', 'body'),
+      [PUBLISH_MESSAGE_GROUP_ID_FIELD]: 'pipeline-alerts',
+    })).rejects.toThrow(/expected no messageGroupId/);
     expect(snsMock).not.toHaveReceivedCommand(PublishCommand);
   });
 

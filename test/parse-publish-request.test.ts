@@ -4,7 +4,9 @@ import {
   PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_NAME_FIELD,
   PUBLISH_MESSAGE_ATTRIBUTE_VALUE_FIELD,
+  PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_GROUP_ID_FIELD,
   PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
@@ -50,6 +52,22 @@ describe('parsePublishRequest', () => {
           value: 'failed',
         },
       ],
+    });
+  });
+
+  test('reads FIFO ids', () => {
+    expect(parsePublishRequest({
+      [PUBLISH_TOPIC_ARN_FIELD]: `${topicArn}.fifo`,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+      [PUBLISH_MESSAGE_GROUP_ID_FIELD]: 'pipeline-alerts',
+      [PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD]: 'pipeline-1',
+    })).toEqual({
+      topicArn: `${topicArn}.fifo`,
+      subject: 'Pipeline failed',
+      message: 'body',
+      messageGroupId: 'pipeline-alerts',
+      messageDeduplicationId: 'pipeline-1',
     });
   });
 
@@ -104,6 +122,15 @@ describe('parsePublishRequest', () => {
       [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
       [PUBLISH_MESSAGE_FIELD]: 'body',
     })).toThrow(/topicArn/);
+  });
+
+  test('rejects a FIFO id that is empty', () => {
+    expect(() => parsePublishRequest({
+      [PUBLISH_TOPIC_ARN_FIELD]: `${topicArn}.fifo`,
+      [PUBLISH_SUBJECT_FIELD]: 'Pipeline failed',
+      [PUBLISH_MESSAGE_FIELD]: 'body',
+      [PUBLISH_MESSAGE_GROUP_ID_FIELD]: '',
+    })).toThrow(/messageGroupId/);
   });
 
   test('rejects a message structure that is not json', () => {

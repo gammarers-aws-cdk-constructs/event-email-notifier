@@ -1,3 +1,4 @@
+import { parseOptionalFifoId } from './sns-fifo-ids';
 import { parsePublishMessageStructure } from './sns-json-message';
 import {
   parsePublishMessageAttributes,
@@ -5,7 +6,9 @@ import {
 } from './sns-message-attributes';
 import {
   PUBLISH_MESSAGE_ATTRIBUTES_FIELD,
+  PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
   PUBLISH_MESSAGE_FIELD,
+  PUBLISH_MESSAGE_GROUP_ID_FIELD,
   PUBLISH_MESSAGE_STRUCTURE_FIELD,
   PUBLISH_SUBJECT_FIELD,
   PUBLISH_TOPIC_ARN_FIELD,
@@ -26,6 +29,10 @@ export interface PublishRequest {
   readonly messageAttributes?: readonly PublishMessageAttribute[];
   /** Optional SNS MessageStructure. */
   readonly messageStructure?: typeof SNS_MESSAGE_STRUCTURE_JSON;
+  /** Optional FIFO MessageGroupId. */
+  readonly messageGroupId?: string;
+  /** Optional FIFO MessageDeduplicationId. */
+  readonly messageDeduplicationId?: string;
 }
 
 const isRecord = (event: unknown): event is Record<string, unknown> => {
@@ -59,6 +66,7 @@ const shownValue = (value: unknown): string => {
  * @throws Error when `topicArn` is missing, empty, or not a string, `subject` is not a string, or `message` is missing
  * @throws Error when `messageAttributes` is present and is not an array of valid attributes
  * @throws Error when `messageStructure` is present and is not `json`
+ * @throws Error when a FIFO id is present and is not a non-empty string within the SNS limit
  */
 export const parsePublishRequest = (event: unknown): PublishRequest => {
   if (!isRecord(event)) {
@@ -72,6 +80,14 @@ export const parsePublishRequest = (event: unknown): PublishRequest => {
   const message = event[PUBLISH_MESSAGE_FIELD];
   const messageAttributes = parsePublishMessageAttributes(event[PUBLISH_MESSAGE_ATTRIBUTES_FIELD]);
   const messageStructure = parsePublishMessageStructure(event[PUBLISH_MESSAGE_STRUCTURE_FIELD]);
+  const messageGroupId = parseOptionalFifoId(
+    event[PUBLISH_MESSAGE_GROUP_ID_FIELD],
+    PUBLISH_MESSAGE_GROUP_ID_FIELD,
+  );
+  const messageDeduplicationId = parseOptionalFifoId(
+    event[PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD],
+    PUBLISH_MESSAGE_DEDUPLICATION_ID_FIELD,
+  );
 
   if (!Object.hasOwn(event, PUBLISH_MESSAGE_FIELD) || message === undefined) {
     throw new Error('message is undefined, expected a value');
@@ -91,5 +107,7 @@ export const parsePublishRequest = (event: unknown): PublishRequest => {
     message,
     ...(messageAttributes === undefined ? {} : { messageAttributes }),
     ...(messageStructure === undefined ? {} : { messageStructure }),
+    ...(messageGroupId === undefined ? {} : { messageGroupId }),
+    ...(messageDeduplicationId === undefined ? {} : { messageDeduplicationId }),
   };
 };

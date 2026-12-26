@@ -13,6 +13,7 @@ import { Construct } from 'constructs';
 import { EventEmailNotifier } from '../src';
 import {
   PUBLISHER_TIMEOUT_SECONDS,
+  SNS_FIFO_ID_MAX_LENGTH,
   SNS_MESSAGE_ATTRIBUTE_NAME_MAX_LENGTH,
 } from '../src/settings/consts';
 
@@ -377,6 +378,115 @@ describe('EventEmailNotifier', () => {
     }).bind(rule);
 
     expect(() => target.input?.bind(rule)).toThrow(/JSON object with default/);
+  });
+
+  test('embeds FIFO ids in the target input', () => {
+    const { stack, rule } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', {
+      fifo: true,
+      contentBasedDeduplication: true,
+    });
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageGroupId: 'pipeline-alerts',
+      messageDeduplicationId: 'pipeline-1',
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('pipeline-alerts');
+    expect(payload).toContain('pipeline-1');
+  });
+
+  test('reads a FIFO id from the event', () => {
+    const { stack, rule } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      messageGroupId: EventField.fromPath('$.detail.pipeline'),
+      messageDeduplicationId: RuleTargetInput.fromEventPath('$.id'),
+    }));
+
+    const payload = targetPayloadText(Template.fromStack(stack));
+    expect(payload).toContain('$.detail.pipeline');
+    expect(payload).toContain('$.id');
+  });
+
+  test('rejects a FIFO topic without messageGroupId', () => {
+    const { stack } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+      });
+    }).toThrow(/messageGroupId is required/);
+  });
+
+  test('rejects FIFO ids on a standard topic', () => {
+    const { topic } = createStackWithRule();
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId: 'pipeline-alerts',
+      });
+    }).toThrow(/only valid for a FIFO topic/);
+  });
+
+  test('allows FIFO ids when topic.fifo is unknown', () => {
+    const { stack, topic, rule } = createStackWithRule();
+    const unknownFifoTopic = topic as ITopic & { fifo: boolean | undefined };
+    unknownFifoTopic.fifo = undefined;
+
+    rule.addTarget(new EventEmailNotifier(unknownFifoTopic, {
+      subject: 'Pipeline failed',
+      messageGroupId: 'pipeline-alerts',
+    }));
+
+    expect(targetPayloadText(Template.fromStack(stack))).toContain('pipeline-alerts');
+  });
+
+  test.each([
+    ['an empty id', ''],
+    ['an id that is too long', 'a'.repeat(SNS_FIFO_ID_MAX_LENGTH + 1)],
+  ])('rejects %s', (_label, messageGroupId) => {
+    const { stack } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId,
+      });
+    }).toThrow(/non-empty string/);
+  });
+
+  test('rejects an unresolved FIFO id that is not an event path', () => {
+    const { stack } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    expect(() => {
+      new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId: Lazy.string({ produce: () => 'later' }),
+      });
+    }).toThrow(/event path/);
+  });
+
+  test('rejects a FIFO id that is not a string, an event path, or an event input', () => {
+    const { stack, rule } = createStackWithRule();
+    const topic = new Topic(stack, 'FifoTopic', { fifo: true });
+
+    const target = new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      // EventEmailNotifierProps.messageGroupId accepts only string | RuleTargetInput.
+      // A boolean is outside that type and is passed to lock the runtime rejection.
+      messageGroupId: true as unknown as string,
+    }).bind(rule);
+
+    expect(() => target.input?.bind(rule)).toThrow(/string, an event path, or an event input/);
   });
 
   test('embeds static message attributes in the target input', () => {
@@ -1135,6 +1245,23 @@ const snapshotCases: readonly SnapshotCase[] = [
       const payload = targetPayloadText(template);
       expect(payload).toContain('messageStructure');
       expect(payload).toContain('Check the pipeline');
+    },
+  },
+  {
+    name: 'fifo topic',
+    lambdaCount: 1,
+    arrange: ({ stack, rule }) => {
+      const topic = new Topic(stack, 'FifoTopic', {
+        fifo: true,
+        contentBasedDeduplication: true,
+      });
+      rule.addTarget(new EventEmailNotifier(topic, {
+        subject: 'Pipeline failed',
+        messageGroupId: 'pipeline-alerts',
+      }));
+    },
+    assert: (template) => {
+      expect(targetPayloadText(template)).toContain('pipeline-alerts');
     },
   },
   {
