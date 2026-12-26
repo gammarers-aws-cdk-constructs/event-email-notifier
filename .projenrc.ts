@@ -9,7 +9,7 @@ const project = new ProjenCdkConstructLibrary({
   npmTrustedPublishing: true,
   devDeps: [
     // my-projen-projects
-    '@gammarers/projen-projects@^0.8.0',
+    '@gammarers/projen-projects@^0.9.2',
     // aws sdk
     '@aws-sdk/client-sns@^3.1146.0',
     // smithy

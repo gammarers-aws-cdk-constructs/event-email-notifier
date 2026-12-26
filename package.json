@@ -40,7 +40,7 @@
   },
   "devDependencies": {
     "@aws-sdk/client-sns": "^3.1146.0",
-    "@gammarers/projen-projects": "^0.8.0",
+    "@gammarers/projen-projects": "^0.9.2",
     "@smithy/node-http-handler": "^4.14.2",
     "@stylistic/eslint-plugin": "^2",
     "@types/jest": "^30.0.0",
@@ -148,7 +148,10 @@
           "tsconfig": "test/tsconfig.json"
         }
       ]
-    }
+    },
+    "snapshotSerializers": [
+      "@gammarers/projen-projects/lib/core/asset-hash-serializer.js"
+    ]
   },
   "types": "lib/index.d.ts",
   "jsii": {

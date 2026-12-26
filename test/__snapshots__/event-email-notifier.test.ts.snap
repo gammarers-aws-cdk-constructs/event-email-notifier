@@ -64,7 +64,7 @@ exports[`representative synthesized templates dead-letter queue and retry: dead-
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -259,7 +259,7 @@ exports[`representative synthesized templates distinct subjects: distinct subjec
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -461,7 +461,7 @@ exports[`representative synthesized templates event path subject: event path sub
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -647,7 +647,7 @@ exports[`representative synthesized templates fifo topic: fifo topic 1`] = `
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -838,7 +838,7 @@ exports[`representative synthesized templates json message structure: json messa
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -1019,7 +1019,7 @@ exports[`representative synthesized templates message attributes: message attrib
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -1200,7 +1200,7 @@ exports[`representative synthesized templates reused subject: reused subject 1`]
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
@@ -1402,7 +1402,7 @@ exports[`representative synthesized templates static subject: static subject 1`]
           "S3Bucket": {
             "Fn::Sub": "cdk-hnb659fds-assets-\${AWS::AccountId}-\${AWS::Region}",
           },
-          "S3Key": "7cd20cc28a6613a7d367c490167db373c5155a70d6a8ecab0a0efd496009e220.zip",
+          "S3Key": "<ASSET_HASH>.zip",
         },
         "Description": "Publish EventBridge events to SNS with a custom email subject",
         "Environment": {
