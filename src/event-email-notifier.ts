@@ -13,6 +13,8 @@ import type { IFunction } from 'aws-cdk-lib/aws-lambda';
 import type { ITopic } from 'aws-cdk-lib/aws-sns';
 import type { IQueue } from 'aws-cdk-lib/aws-sqs';
 import { Construct, type Node } from 'constructs';
+import { LambdaFailureDetector } from 'lambda-failure-detector';
+import { LambdaSaturationDetector } from 'lambda-saturation-detector';
 import { SnsPublishFunction } from './funcs/sns-publish-function';
 import {
   PUBLISH_MESSAGE_ATTRIBUTE_DATA_TYPE_FIELD,
@@ -38,6 +40,15 @@ import {
 } from './settings/consts';
 
 const PUBLISHER_LAMBDA_PURPOSE = 'EventEmailNotifier';
+
+/** Invocation timeout. Duration alarms use this same value. */
+const PUBLISHER_TIMEOUT = Duration.seconds(PUBLISHER_TIMEOUT_SECONDS);
+
+/** p95 Duration alarm fires at this fraction of {@link PUBLISHER_TIMEOUT}. */
+const DURATION_P95_TIMEOUT_RATIO = 0.8;
+
+/** p99 Duration alarm fires at this fraction of {@link PUBLISHER_TIMEOUT}. */
+const DURATION_P99_TIMEOUT_RATIO = 0.9;
 
 /**
  * EventBridge predefined variable for the full event JSON.
@@ -179,6 +190,62 @@ export interface EventEmailNotifierProps {
    * @default 185
    */
   readonly retryAttempts?: number;
+
+  /**
+   * Opt-in CloudWatch alarms for publisher Lambda failures.
+   *
+   * @default - no failure alarms
+   */
+  readonly failureDetection?: EventEmailNotifierFailureDetectionProps;
+
+  /**
+   * Opt-in CloudWatch alarms when publisher duration nears the function timeout.
+   *
+   * @default - no saturation alarms
+   */
+  readonly saturationDetection?: EventEmailNotifierSaturationDetectionProps;
+}
+
+/**
+ * Opt-in failure detection for {@link EventEmailNotifier}.
+ */
+export interface EventEmailNotifierFailureDetectionProps {
+  /**
+   * Create `Errors` and `Throttles` alarms for the publisher Lambda.
+   *
+   * @default false
+   */
+  readonly enabled?: boolean;
+
+  /**
+   * Existing SNS topic notified when a failure alarm enters ALARM.
+   *
+   * The construct does not create a topic. Omit it to leave the alarms without an action.
+   *
+   * @default - no alarm action
+   */
+  readonly alarmTopic?: ITopic;
+}
+
+/**
+ * Opt-in saturation detection for {@link EventEmailNotifier}.
+ */
+export interface EventEmailNotifierSaturationDetectionProps {
+  /**
+   * Create p95 and p99 Duration alarms for the publisher Lambda.
+   *
+   * @default false
+   */
+  readonly enabled?: boolean;
+
+  /**
+   * Existing SNS topic notified when a saturation alarm enters ALARM.
+   *
+   * The construct does not create a topic. Omit it to leave the alarms without an action.
+   *
+   * @default - no alarm action
+   */
+  readonly alarmTopic?: ITopic;
 }
 
 /**
@@ -227,7 +294,7 @@ export class EventEmailNotifier implements IRuleTarget {
 
   /**
    * @param topic - SNS topic used for email delivery
-   * @param props - Subject, message, message attributes, message structure, FIFO ids, and EventBridge retry / DLQ options
+   * @param props - Subject, message, attributes, structure, FIFO ids, retry / DLQ, and optional detection
    * @throws Error when a string subject is empty after sanitization, or is an unresolved token that is not an event path
    * @throws Error when a message attribute name, data type, or static value is invalid
    * @throws Error when `messageStructure` is set and is not `json`, or when `json` is set without `message`
@@ -266,6 +333,8 @@ export class EventEmailNotifier implements IRuleTarget {
     const handler = publisherFunction(rule, this.topic, id);
     grantTopicPublish(handler, this.topic);
     addLambdaInvokePermission(rule, handler);
+    addFailureDetection(resolutionStack(rule, this.topic), handler, this.props.failureDetection);
+    addSaturationDetection(resolutionStack(rule, this.topic), handler, this.props.saturationDetection);
 
     if (this.props.deadLetterQueue !== undefined) {
       addDeadLetterQueuePolicy(rule, this.props.deadLetterQueue);
@@ -1043,6 +1112,8 @@ const resolutionStack = (rule: IRuleRef, topic: ITopic): Stack => {
 
 const grantedTopicArns = new WeakMap<Node, Set<string>>();
 const publisherDeclarations = new WeakMap<Stack, number>();
+const failureDetectionStacks = new WeakSet<Stack>();
+const saturationDetectionStacks = new WeakSet<Stack>();
 
 /**
  * Declare the stack publisher. The generated class hardcodes a uuid, and CDK
@@ -1057,7 +1128,7 @@ const publisherFunction = (
   const props = {
     description: 'Publish EventBridge events to SNS with a custom email subject',
     lambdaPurpose: PUBLISHER_LAMBDA_PURPOSE,
-    timeout: Duration.seconds(PUBLISHER_TIMEOUT_SECONDS),
+    timeout: PUBLISHER_TIMEOUT,
   };
 
   if (rule instanceof Construct && targetId !== undefined) {
@@ -1075,6 +1146,57 @@ const publisherDeclarationId = (stack: Stack): string => {
   const count = publisherDeclarations.get(stack) ?? 0;
   publisherDeclarations.set(stack, count + 1);
   return `EventEmailNotifierPublisher${count}`;
+};
+
+/**
+ * Create publisher failure alarms once per stack when detection is enabled.
+ */
+const addFailureDetection = (
+  stack: Stack,
+  handler: IFunction,
+  detection: EventEmailNotifierFailureDetectionProps | undefined,
+): void => {
+  if (detection?.enabled !== true) {
+    return;
+  }
+
+  if (failureDetectionStacks.has(stack)) {
+    return;
+  }
+
+  failureDetectionStacks.add(stack);
+  new LambdaFailureDetector(stack, 'EventEmailNotifierFailureDetection', {
+    topic: detection.alarmTopic,
+    lambdaFunction: handler,
+  });
+};
+
+/**
+ * Create publisher duration alarms once per stack when detection is enabled.
+ */
+const addSaturationDetection = (
+  stack: Stack,
+  handler: IFunction,
+  detection: EventEmailNotifierSaturationDetectionProps | undefined,
+): void => {
+  if (detection?.enabled !== true) {
+    return;
+  }
+
+  if (saturationDetectionStacks.has(stack)) {
+    return;
+  }
+
+  saturationDetectionStacks.add(stack);
+  new LambdaSaturationDetector(stack, 'EventEmailNotifierSaturationDetection', {
+    alarmTopic: detection.alarmTopic,
+    lambdaFunction: handler,
+    durationNearTimeout: {
+      timeout: PUBLISHER_TIMEOUT,
+      p95Ratio: DURATION_P95_TIMEOUT_RATIO,
+      p99Ratio: DURATION_P99_TIMEOUT_RATIO,
+    },
+  });
 };
 
 /**

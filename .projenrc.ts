@@ -7,6 +7,10 @@ const project = new ProjenCdkConstructLibrary({
   keywords: ['aws', 'cdk', 'construct', 'eventbridge', 'email', 'notifier'],
   releaseToNpm: true,
   npmTrustedPublishing: true,
+  peerDeps: [
+    'lambda-failure-detector@^0.4.4',
+    'lambda-saturation-detector@^0.2.4',
+  ],
   devDeps: [
     // my-projen-projects
     '@gammarers/projen-projects@^0.9.2',

@@ -3,6 +3,55 @@
 
 ## Structs <a name="Structs" id="Structs"></a>
 
+### EventEmailNotifierFailureDetectionProps <a name="EventEmailNotifierFailureDetectionProps" id="event-email-notifier.EventEmailNotifierFailureDetectionProps"></a>
+
+Opt-in failure detection for {@link EventEmailNotifier}.
+
+#### Initializer <a name="Initializer" id="event-email-notifier.EventEmailNotifierFailureDetectionProps.Initializer"></a>
+
+```typescript
+import { EventEmailNotifierFailureDetectionProps } from 'event-email-notifier'
+
+const eventEmailNotifierFailureDetectionProps: EventEmailNotifierFailureDetectionProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#event-email-notifier.EventEmailNotifierFailureDetectionProps.property.alarmTopic">alarmTopic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | Existing SNS topic notified when a failure alarm enters ALARM. |
+| <code><a href="#event-email-notifier.EventEmailNotifierFailureDetectionProps.property.enabled">enabled</a></code> | <code>boolean</code> | Create `Errors` and `Throttles` alarms for the publisher Lambda. |
+
+---
+
+##### `alarmTopic`<sup>Optional</sup> <a name="alarmTopic" id="event-email-notifier.EventEmailNotifierFailureDetectionProps.property.alarmTopic"></a>
+
+```typescript
+public readonly alarmTopic: ITopic;
+```
+
+- *Type:* aws-cdk-lib.aws_sns.ITopic
+- *Default:* no alarm action
+
+Existing SNS topic notified when a failure alarm enters ALARM.
+
+The construct does not create a topic. Omit it to leave the alarms without an action.
+
+---
+
+##### `enabled`<sup>Optional</sup> <a name="enabled" id="event-email-notifier.EventEmailNotifierFailureDetectionProps.property.enabled"></a>
+
+```typescript
+public readonly enabled: boolean;
+```
+
+- *Type:* boolean
+- *Default:* false
+
+Create `Errors` and `Throttles` alarms for the publisher Lambda.
+
+---
+
 ### EventEmailNotifierMessageAttribute <a name="EventEmailNotifierMessageAttribute" id="event-email-notifier.EventEmailNotifierMessageAttribute"></a>
 
 One SNS message attribute used for subscription filtering.
@@ -86,6 +135,7 @@ const eventEmailNotifierProps: EventEmailNotifierProps = { ... }
 | --- | --- | --- |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.subject">subject</a></code> | <code>string \| aws-cdk-lib.aws_events.RuleTargetInput</code> | Email subject used when publishing to SNS. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.deadLetterQueue">deadLetterQueue</a></code> | <code>aws-cdk-lib.aws_sqs.IQueue</code> | SQS queue used as the EventBridge target dead-letter queue. |
+| <code><a href="#event-email-notifier.EventEmailNotifierProps.property.failureDetection">failureDetection</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierFailureDetectionProps">EventEmailNotifierFailureDetectionProps</a></code> | Opt-in CloudWatch alarms for publisher Lambda failures. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.maxEventAge">maxEventAge</a></code> | <code>aws-cdk-lib.Duration</code> | Maximum age of an event for EventBridge retries to this target. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.message">message</a></code> | <code>aws-cdk-lib.aws_events.RuleTargetInput</code> | Message body published to SNS. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageAttributes">messageAttributes</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierMessageAttribute">EventEmailNotifierMessageAttribute</a>[]</code> | SNS message attributes published with the message. |
@@ -93,6 +143,7 @@ const eventEmailNotifierProps: EventEmailNotifierProps = { ... }
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageGroupId">messageGroupId</a></code> | <code>string \| aws-cdk-lib.aws_events.RuleTargetInput</code> | FIFO topic message group. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.messageStructure">messageStructure</a></code> | <code>string</code> | SNS `MessageStructure` used when publishing. |
 | <code><a href="#event-email-notifier.EventEmailNotifierProps.property.retryAttempts">retryAttempts</a></code> | <code>number</code> | Maximum number of EventBridge retry attempts for this target. |
+| <code><a href="#event-email-notifier.EventEmailNotifierProps.property.saturationDetection">saturationDetection</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierSaturationDetectionProps">EventEmailNotifierSaturationDetectionProps</a></code> | Opt-in CloudWatch alarms when publisher duration nears the function timeout. |
 
 ---
 
@@ -132,6 +183,19 @@ SQS queue used as the EventBridge target dead-letter queue.
 The queue must be in the same region as the rule. In the same account,
 EventBridge is granted `sqs:SendMessage` on that queue. A queue in another
 account needs that permission on the queue policy.
+
+---
+
+##### `failureDetection`<sup>Optional</sup> <a name="failureDetection" id="event-email-notifier.EventEmailNotifierProps.property.failureDetection"></a>
+
+```typescript
+public readonly failureDetection: EventEmailNotifierFailureDetectionProps;
+```
+
+- *Type:* <a href="#event-email-notifier.EventEmailNotifierFailureDetectionProps">EventEmailNotifierFailureDetectionProps</a>
+- *Default:* no failure alarms
+
+Opt-in CloudWatch alarms for publisher Lambda failures.
 
 ---
 
@@ -243,6 +307,68 @@ Maximum number of EventBridge retry attempts for this target.
 
 ---
 
+##### `saturationDetection`<sup>Optional</sup> <a name="saturationDetection" id="event-email-notifier.EventEmailNotifierProps.property.saturationDetection"></a>
+
+```typescript
+public readonly saturationDetection: EventEmailNotifierSaturationDetectionProps;
+```
+
+- *Type:* <a href="#event-email-notifier.EventEmailNotifierSaturationDetectionProps">EventEmailNotifierSaturationDetectionProps</a>
+- *Default:* no saturation alarms
+
+Opt-in CloudWatch alarms when publisher duration nears the function timeout.
+
+---
+
+### EventEmailNotifierSaturationDetectionProps <a name="EventEmailNotifierSaturationDetectionProps" id="event-email-notifier.EventEmailNotifierSaturationDetectionProps"></a>
+
+Opt-in saturation detection for {@link EventEmailNotifier}.
+
+#### Initializer <a name="Initializer" id="event-email-notifier.EventEmailNotifierSaturationDetectionProps.Initializer"></a>
+
+```typescript
+import { EventEmailNotifierSaturationDetectionProps } from 'event-email-notifier'
+
+const eventEmailNotifierSaturationDetectionProps: EventEmailNotifierSaturationDetectionProps = { ... }
+```
+
+#### Properties <a name="Properties" id="Properties"></a>
+
+| **Name** | **Type** | **Description** |
+| --- | --- | --- |
+| <code><a href="#event-email-notifier.EventEmailNotifierSaturationDetectionProps.property.alarmTopic">alarmTopic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | Existing SNS topic notified when a saturation alarm enters ALARM. |
+| <code><a href="#event-email-notifier.EventEmailNotifierSaturationDetectionProps.property.enabled">enabled</a></code> | <code>boolean</code> | Create p95 and p99 Duration alarms for the publisher Lambda. |
+
+---
+
+##### `alarmTopic`<sup>Optional</sup> <a name="alarmTopic" id="event-email-notifier.EventEmailNotifierSaturationDetectionProps.property.alarmTopic"></a>
+
+```typescript
+public readonly alarmTopic: ITopic;
+```
+
+- *Type:* aws-cdk-lib.aws_sns.ITopic
+- *Default:* no alarm action
+
+Existing SNS topic notified when a saturation alarm enters ALARM.
+
+The construct does not create a topic. Omit it to leave the alarms without an action.
+
+---
+
+##### `enabled`<sup>Optional</sup> <a name="enabled" id="event-email-notifier.EventEmailNotifierSaturationDetectionProps.property.enabled"></a>
+
+```typescript
+public readonly enabled: boolean;
+```
+
+- *Type:* boolean
+- *Default:* false
+
+Create p95 and p99 Duration alarms for the publisher Lambda.
+
+---
+
 ## Classes <a name="Classes" id="Classes"></a>
 
 ### EventEmailNotifier <a name="EventEmailNotifier" id="event-email-notifier.EventEmailNotifier"></a>
@@ -289,7 +415,7 @@ new EventEmailNotifier(topic: ITopic, props: EventEmailNotifierProps)
 | **Name** | **Type** | **Description** |
 | --- | --- | --- |
 | <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.topic">topic</a></code> | <code>aws-cdk-lib.aws_sns.ITopic</code> | - SNS topic used for email delivery. |
-| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, message attributes, message structure, FIFO ids, and EventBridge retry / DLQ options. |
+| <code><a href="#event-email-notifier.EventEmailNotifier.Initializer.parameter.props">props</a></code> | <code><a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a></code> | - Subject, message, attributes, structure, FIFO ids, retry / DLQ, and optional detection. |
 
 ---
 
@@ -305,7 +431,7 @@ SNS topic used for email delivery.
 
 - *Type:* <a href="#event-email-notifier.EventEmailNotifierProps">EventEmailNotifierProps</a>
 
-Subject, message, message attributes, message structure, FIFO ids, and EventBridge retry / DLQ options.
+Subject, message, attributes, structure, FIFO ids, retry / DLQ, and optional detection.
 
 ---
 

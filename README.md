@@ -20,6 +20,8 @@ The subject can be a fixed string or a value taken from the event, such as a pip
 - Protocol-specific SNS bodies with `messageStructure: 'json'`
 - FIFO topic `messageGroupId` and `messageDeduplicationId`
 - EventBridge target dead-letter queue and retry settings
+- Optional CloudWatch alarms for publisher failures (`failureDetection`, off by default)
+- Optional CloudWatch alarms when publisher duration nears the timeout (`saturationDetection`, off by default)
 
 ## How it works
 
@@ -28,6 +30,8 @@ EventBridge invokes a small Lambda publisher with an input object of `topicArn`,
 Each stack has one publisher Lambda. The generated function sets a fixed uuid, and CDK shares that function across every notifier in the stack. The target input carries that target's topic, subject, and message, so different subjects and topics still share the function. Email subscriptions are not created by this library, and the topic resource policy is not modified—add subscriptions in the console or API when addresses change.
 
 SNS retries use the AWS SDK client configuration. Each SNS Publish attempt waits up to 5 seconds for a connection and 30 seconds for a response. The overall cutoff is the publisher Lambda timeout of 120 seconds, and that timeout is not configurable via props today.
+
+When `failureDetection.enabled` is `true`, the stack gets CloudWatch alarms on the publisher `Errors` and `Throttles` metrics. When `saturationDetection.enabled` is `true`, the stack gets p95 and p99 Duration alarms. Each Duration threshold is the 120 second timeout multiplied by 0.8 or 0.9. Both detections stay off unless enabled. This library does not create an alarm topic.
 
 ## Installation
 
@@ -91,7 +95,7 @@ app.synth();
 
 Deploy checklist:
 
-1. Install this package and peers (`aws-cdk-lib`, `constructs`) in your CDK app.
+1. Install this package and peers (`aws-cdk-lib`, `constructs`, `lambda-failure-detector`, `lambda-saturation-detector`) in your CDK app.
 2. After deploy, subscribe the email addresses to the SNS topic. This construct does not create subscriptions.
 3. From the CDK app: `npx cdk deploy NotifierStack`
 
@@ -163,6 +167,42 @@ rule.addTarget(new EventEmailNotifier(fifoTopic, {
 }));
 ```
 
+### Failure detection
+
+Alarms are created only when `enabled` is `true`. This construct does not create an SNS topic. Pass an existing topic as `alarmTopic` to notify it. Omit `alarmTopic` to leave the alarms without an action.
+
+```typescript
+import { Topic } from 'aws-cdk-lib/aws-sns';
+
+const alarmTopic = new Topic(stack, 'AlarmTopic');
+
+rule.addTarget(new EventEmailNotifier(topic, {
+  subject: 'Pipeline failed',
+  failureDetection: {
+    enabled: true,
+    alarmTopic,
+  },
+}));
+```
+
+### Saturation detection
+
+Duration alarms are created only when `enabled` is `true`. The p95 threshold is 80% of the 120 second publisher timeout. The p99 threshold is 90% of that timeout. This construct does not create an SNS topic. Pass an existing topic as `alarmTopic` to notify it. Omit `alarmTopic` to leave the alarms without an action.
+
+```typescript
+import { Topic } from 'aws-cdk-lib/aws-sns';
+
+const alarmTopic = new Topic(stack, 'AlarmTopic');
+
+rule.addTarget(new EventEmailNotifier(topic, {
+  subject: 'Pipeline failed',
+  saturationDetection: {
+    enabled: true,
+    alarmTopic,
+  },
+}));
+```
+
 ## Options
 
 | Name | Type | Default | Description |
@@ -176,6 +216,10 @@ rule.addTarget(new EventEmailNotifier(fifoTopic, {
 | `deadLetterQueue` | `sqs.IQueue` | none | EventBridge target DLQ in the same region as the rule |
 | `retryAttempts` | `number` | `185` | EventBridge retry attempts |
 | `maxEventAge` | `Duration` | `24 hours` | Maximum event age for retries |
+| `failureDetection.enabled` | `boolean` | `false` | Create CloudWatch alarms on publisher `Errors` and `Throttles` |
+| `failureDetection.alarmTopic` | `sns.ITopic` | none | Existing topic notified when a failure alarm enters ALARM |
+| `saturationDetection.enabled` | `boolean` | `false` | Create p95 and p99 Duration alarms from the publisher timeout |
+| `saturationDetection.alarmTopic` | `sns.ITopic` | none | Existing topic notified when a saturation alarm enters ALARM |
 
 ## API
 
@@ -186,6 +230,8 @@ See [API.md](API.md).
 - Node.js `>= 20.0.0`
 - `aws-cdk-lib` `^2.272.0`
 - `constructs` `^10.5.1`
+- `lambda-failure-detector` `^0.4.4`
+- `lambda-saturation-detector` `^0.2.4`
 
 ## Notes
 

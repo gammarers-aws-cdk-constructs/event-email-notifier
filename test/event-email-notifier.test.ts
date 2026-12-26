@@ -437,10 +437,11 @@ describe('EventEmailNotifier', () => {
 
   test('allows FIFO ids when topic.fifo is unknown', () => {
     const { stack, topic, rule } = createStackWithRule();
-    const unknownFifoTopic = topic as ITopic & { fifo: boolean | undefined };
-    unknownFifoTopic.fifo = undefined;
+    // ITopic.fifo is typed as boolean.
+    // undefined is outside that type and is assigned to lock the synth path that leaves FIFO id checks to runtime.
+    (topic as unknown as { fifo: boolean | undefined }).fifo = undefined;
 
-    rule.addTarget(new EventEmailNotifier(unknownFifoTopic, {
+    rule.addTarget(new EventEmailNotifier(topic, {
       subject: 'Pipeline failed',
       messageGroupId: 'pipeline-alerts',
     }));
@@ -1295,5 +1296,187 @@ describe('representative synthesized templates', () => {
     expectPublisherWiring(template, lambdaCount);
     assert(template);
     expect(template.toJSON()).toMatchSnapshot(name);
+  });
+});
+
+const PUBLISHER_TIMEOUT_MS = PUBLISHER_TIMEOUT_SECONDS * 1000;
+const DURATION_P95_THRESHOLD_MS = Math.round(PUBLISHER_TIMEOUT_MS * 0.8);
+const DURATION_P99_THRESHOLD_MS = Math.round(PUBLISHER_TIMEOUT_MS * 0.9);
+
+describe('failure detection', () => {
+  test('creates no alarms when detection is omitted', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates no alarms when detection is disabled', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      failureDetection: { enabled: false },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates Errors and Throttles alarms without an action', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      failureDetection: { enabled: true },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 1);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Errors',
+      AlarmActions: Match.absent(),
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Throttles',
+      AlarmActions: Match.absent(),
+    });
+  });
+
+  test('notifies the given topic from failure alarms', () => {
+    const { stack, topic, rule } = createStackWithRule();
+    const alarmTopic = new Topic(stack, 'AlarmTopic');
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      failureDetection: {
+        enabled: true,
+        alarmTopic,
+      },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 2);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Errors',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Throttles',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+  });
+
+  test('creates failure alarms once when two notifiers enable detection', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'First subject',
+      failureDetection: { enabled: true },
+    }));
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Second subject',
+      failureDetection: { enabled: true },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 2);
+  });
+});
+
+describe('saturation detection', () => {
+  test('creates no alarms when detection is omitted', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates no alarms when detection is disabled', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      saturationDetection: { enabled: false },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 0);
+  });
+
+  test('creates p95 and p99 Duration alarms without an action', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      saturationDetection: { enabled: true },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 1);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p95',
+      Threshold: DURATION_P95_THRESHOLD_MS,
+      AlarmActions: Match.absent(),
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      Namespace: 'AWS/Lambda',
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p99',
+      Threshold: DURATION_P99_THRESHOLD_MS,
+      AlarmActions: Match.absent(),
+    });
+  });
+
+  test('notifies the given topic from saturation alarms', () => {
+    const { stack, topic, rule } = createStackWithRule();
+    const alarmTopic = new Topic(stack, 'AlarmTopic');
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Pipeline failed',
+      saturationDetection: {
+        enabled: true,
+        alarmTopic,
+      },
+    }));
+
+    const template = Template.fromStack(stack);
+    template.resourceCountIs('AWS::CloudWatch::Alarm', 2);
+    template.resourceCountIs('AWS::SNS::Topic', 2);
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p95',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+    template.hasResourceProperties('AWS::CloudWatch::Alarm', {
+      MetricName: 'Duration',
+      ExtendedStatistic: 'p99',
+      AlarmActions: [stack.resolve(alarmTopic.topicArn)],
+    });
+  });
+
+  test('creates saturation alarms once when two notifiers enable detection', () => {
+    const { stack, topic, rule } = createStackWithRule();
+
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'First subject',
+      saturationDetection: { enabled: true },
+    }));
+    rule.addTarget(new EventEmailNotifier(topic, {
+      subject: 'Second subject',
+      saturationDetection: { enabled: true },
+    }));
+
+    Template.fromStack(stack).resourceCountIs('AWS::CloudWatch::Alarm', 2);
   });
 });
