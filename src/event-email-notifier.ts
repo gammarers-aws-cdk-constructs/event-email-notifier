@@ -421,7 +421,7 @@ const ensureStaticJsonMessage = (
     return;
   }
 
-  ensureJsonMessageObject(parsed, fragment.json);
+  ensureJsonMessageObject(parsed);
 };
 
 /**
@@ -433,17 +433,15 @@ const ensureJsonMessageBody = (message: string): void => {
     throw new Error('message must be a JSON object with default when messageStructure is json');
   }
 
-  ensureJsonMessageObject(parsed, message);
+  ensureJsonMessageObject(parsed);
 };
 
 /**
  * Reject a parsed value that is not an object with a string default key.
  */
-const ensureJsonMessageObject = (value: unknown, shown: string): void => {
+const ensureJsonMessageObject = (value: unknown): void => {
   if (!isJsonMessageObject(value) || typeof value[SNS_MESSAGE_STRUCTURE_DEFAULT_KEY] !== 'string') {
-    throw new Error(
-      `message is ${shown}, expected a JSON object with default when messageStructure is json`,
-    );
+    throw new Error('message must be a JSON object with default when messageStructure is json');
   }
 };
 
